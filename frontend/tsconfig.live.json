@@ -1,0 +1,4 @@
+{
+  "extends": "./tsconfig.json",
+  "include": ["src/live/**/*.ts", "src/live/**/*.vue", "src/Illustration.vue"]
+}

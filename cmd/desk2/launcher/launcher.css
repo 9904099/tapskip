@@ -1,0 +1,50 @@
+* { box-sizing: border-box; }
+html, body { height: 100%; }
+body { margin: 0; color: #163039; background: #f5f8fa; font: 14px/1.55 "Segoe UI", "Microsoft YaHei UI", sans-serif; display: flex; flex-direction: column; }
+[hidden] { display: none !important; }
+.bar { min-height: 58px; padding: 10px 20px; background: #fff; border-bottom: 1px solid #d4e1e4; display: flex; align-items: center; justify-content: space-between; gap: 16px; flex: 0 0 auto; }
+.brand { display: flex; align-items: center; gap: 9px; font-size: 19px; font-weight: 700; white-space: nowrap; }
+.mark { display: grid; place-items: center; width: 34px; height: 34px; border-radius: 11px; background: #0a736a; color: #fff; font-size: 24px; }
+small { color: #0a736a; font-size: 13px; font-weight: 600; }
+.bar-right { display: flex; align-items: center; gap: 10px; min-width: 0; }
+#who { color: #526970; font-size: 12px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 460px; }
+.badge { background: #e3f3ef; color: #0a736a; border: 1px solid #b8ded6; border-radius: 999px; padding: 3px 11px; font-size: 12px; font-weight: 600; white-space: nowrap; }
+.badge.hosting { background: #fdeeee; color: #9b3d32; border-color: #f1c9c5; }
+button { cursor: pointer; border-radius: 9px; padding: 9px 14px; font: inherit; font-weight: 600; background: #0a736a; color: #fff; border: 1px solid #0a736a; }
+button:hover { filter: brightness(.93); }
+button:disabled { opacity: .55; cursor: default; filter: none; }
+button.secondary { background: #fff; color: #0a665f; border-color: #b9cdd0; padding: 7px 12px; }
+button.danger { background: #a94438; border-color: #a94438; color: #fff; }
+:focus-visible { outline: 3px solid #46a9fa; outline-offset: 2px; }
+.view { flex: 1 1 auto; min-height: 0; overflow: auto; }
+.login { display: flex; align-items: center; justify-content: center; padding: 32px; }
+.card { width: min(460px, 100%); background: #fff; border: 1px solid #d4e1e4; border-radius: 16px; padding: 28px 30px; box-shadow: 0 10px 30px rgba(16,48,57,.06); }
+h1 { margin: 0 0 8px; font-size: 23px; }
+.hint { margin: 0 0 18px; font-size: 13px; color: #526970; line-height: 1.6; }
+label { display: block; margin: 12px 0 0; font-size: 13px; font-weight: 600; }
+label input { width: 100%; margin-top: 6px; padding: 10px 12px; border: 1px solid #b9cdd0; border-radius: 9px; font: inherit; font-weight: 400; color: #163039; }
+#login-form button { width: 100%; margin-top: 18px; padding: 10px 12px; }
+output { display: block; min-height: 22px; margin-top: 12px; color: #9b3d32; font-size: 13px; overflow-wrap: anywhere; }
+.foot { margin: 18px 0 0; padding-top: 14px; border-top: 1px solid #e1ecee; color: #72858a; font-size: 12px; line-height: 1.6; }
+#devices-view { padding: 24px 28px; }
+.host-setting { display: flex; align-items: center; justify-content: space-between; gap: 24px; margin-bottom: 18px; padding: 16px 18px; border: 1px solid #d4e1e4; border-radius: 12px; background: #fff; }
+.host-setting h2 { margin: 0; font-size: 16px; }
+.host-setting p { margin: 5px 0 0; color: #72858a; font-size: 12px; line-height: 1.6; }
+.host-setting button { flex: 0 0 auto; min-width: 118px; }
+.heading { display: flex; align-items: flex-start; justify-content: space-between; gap: 18px; margin-bottom: 18px; }
+.heading h1 { margin: 0; font-size: 22px; }
+.heading .hint { margin: 6px 0 0; }
+.devices { display: grid; grid-template-columns: repeat(auto-fill, minmax(280px, 1fr)); gap: 14px; }
+.device { border: 1px solid #d4e1e4; border-radius: 12px; background: #fff; padding: 16px; display: flex; flex-direction: column; gap: 7px; min-width: 0; }
+.device-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
+.device-head b { font-size: 15px; overflow-wrap: anywhere; }
+.status { font-size: 12px; font-weight: 600; padding: 2px 8px; border-radius: 999px; white-space: nowrap; }
+.status.online { color: #0a6b4d; background: #e5f6ee; }
+.status.offline { color: #7d6a54; background: #f4eee5; }
+.device code { font-size: 12px; color: #526970; overflow-wrap: anywhere; }
+.device p { margin: 0; font-size: 12px; color: #72858a; overflow-wrap: anywhere; }
+.device button { margin-top: 6px; }
+.empty { margin: 36px 0; color: #72858a; text-align: center; }
+.console { display: flex; flex-direction: column; overflow: hidden; }
+.console-head { flex: 0 0 auto; padding: 8px 16px; background: #eef5f6; border-bottom: 1px solid #d4e1e4; color: #526970; font-size: 12px; }
+#console { flex: 1 1 auto; width: 100%; height: 100%; border: 0; background: #fff; }

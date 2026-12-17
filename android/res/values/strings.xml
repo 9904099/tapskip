@@ -1,0 +1,4 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="input_service_description">仅在 TapSkip 获准会话中执行远程触控、鼠标拖动和按键。由用户在本机系统设置中明确开启，可从通知或离开 TapSkip 后结束。</string>
+</resources>

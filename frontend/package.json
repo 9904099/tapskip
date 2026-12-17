@@ -1,0 +1,24 @@
+{
+  "name": "tapskip-frontend",
+  "private": true,
+  "version": "0.1.0",
+  "type": "module",
+  "scripts": {
+    "build": "vue-tsc --noEmit && vite build",
+    "test": "node tests/smoke.mjs",
+    "build:live": "vue-tsc -p tsconfig.live.json --noEmit && vite build --config vite.live.mjs",
+    "test:live": "node tests/live.mjs",
+    "test:system": "node tests/system-bridge.mjs && xvfb-run -a -s \"-screen 0 640x360x24\" node tests/system.mjs"
+  },
+  "dependencies": {
+    "vue": "3.5.22",
+    "lucide-vue-next": "0.544.0"
+  },
+  "devDependencies": {
+    "@vitejs/plugin-vue": "6.0.3",
+    "playwright-core": "1.58.2",
+    "typescript": "5.9.3",
+    "vite": "7.3.1",
+    "vue-tsc": "3.1.4"
+  }
+}

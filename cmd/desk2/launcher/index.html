@@ -1,0 +1,67 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; base-uri 'none'; form-action 'none'; frame-src http: https:; img-src 'self' data:; media-src 'self' blob: mediastream:">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>TapSkip</title>
+  <link rel="stylesheet" href="launcher.css">
+  <script defer src="launcher.js"></script>
+</head>
+<body>
+  <header class="bar">
+    <div class="brand"><span class="mark" aria-hidden="true">⇄</span><span>TapSkip</span><small>PC 客户端</small></div>
+    <div class="bar-right">
+      <span id="who"></span>
+      <span class="badge" id="mode-badge">控制端</span>
+      <button id="back" class="secondary" type="button" hidden>返回设备列表</button>
+      <button id="logout" class="secondary" type="button" hidden>退出登录</button>
+    </div>
+  </header>
+
+  <main id="login-view" class="view login">
+    <div class="card">
+      <h1>登录中继服务器</h1>
+      <p class="hint">使用现有 PadRelay 1.x 中继账号登录。PC 客户端默认作为控制端；同账号的 Android 设备会显示在设备列表里。</p>
+      <form id="login-form" autocomplete="off">
+        <label>中继服务器
+          <input id="server" type="url" placeholder="https://relay.example.test" required maxlength="300" spellcheck="false">
+        </label>
+        <label>账号
+          <input id="username" required maxlength="64" autocomplete="username" spellcheck="false">
+        </label>
+        <label>密码
+          <input id="password" type="password" required maxlength="200" autocomplete="current-password">
+        </label>
+        <button id="login-button" type="submit">登录</button>
+      </form>
+      <output id="message" aria-live="polite"></output>
+      <p class="foot">当前通过 PadRelay 1.x 兼容控制台操作已有 Android 设备；PC 被控端和 TapSkip 原生界面在后续阶段接入。</p>
+    </div>
+  </main>
+
+  <main id="devices-view" class="view" hidden>
+    <div class="heading">
+      <div>
+        <h1>我的设备</h1>
+        <p class="hint">当前身份：控制端（默认）。选择在线设备打开兼容控制台；退出客户端后会话结束。</p>
+      </div>
+      <button id="refresh" class="secondary" type="button">刷新</button>
+    </div>
+    <section class="host-setting">
+      <div>
+        <h2>被控设置</h2>
+        <p id="host-help">默认关闭。开启后，这台 Windows 电脑会以被控端身份上线，同账号设备可以在自己的设备列表中选择它。</p>
+      </div>
+      <button id="host-toggle" class="secondary" type="button">允许被控</button>
+    </section>
+    <div id="devices" class="devices"></div>
+    <p id="empty" class="empty" hidden>当前账号没有在线设备。请在 Android 设备上登录同一账号并保持 PadRelay 在线。</p>
+  </main>
+
+  <section id="console-view" class="view console" hidden>
+    <div class="console-head"><span id="console-title"></span></div>
+    <iframe id="console" title="设备控制台" allow="fullscreen; clipboard-read; clipboard-write"></iframe>
+  </section>
+</body>
+</html>
