@@ -7,31 +7,65 @@ const loginButton = $('#login-button')
 const serverInput = $('#server')
 const usernameInput = $('#username')
 const passwordInput = $('#password')
+const passwordToggle = $('#password-toggle')
 const message = $('#message')
 const devicesEl = $('#devices')
 const emptyEl = $('#empty')
+const emptyText = $('#empty-text')
+const devicesSummary = $('#devices-summary')
+const searchInput = $('#search')
+const filterAll = $('#filter-all')
+const filterOnline = $('#filter-online')
 const consoleFrame = $('#console')
 const consoleTitle = $('#console-title')
+const consoleIcon = $('#console-icon')
+const consoleReload = $('#console-reload')
+const consoleFull = $('#console-full')
 const backButton = $('#back')
 const logoutButton = $('#logout')
 const refreshButton = $('#refresh')
 const who = $('#who')
 const modeBadge = $('#mode-badge')
+const hostPanel = $('.host-setting')
+const hostState = $('#host-state')
 const hostToggle = $('#host-toggle')
 const hostHelp = $('#host-help')
 const hostConfirm = $('#host-confirm')
+const hostFacts = $('#host-facts')
+const factDevice = $('#fact-device')
+const factVideo = $('#fact-video')
+const factScope = $('#fact-scope')
+const shareScreen = $('#share-screen')
+const shareWindow = $('#share-window')
+const shareHelp = $('#share-help')
 const confirmEl = $('#confirm')
 const confirmSeconds = $('#confirm-seconds')
+const confirmBar = $('#confirm-bar')
+const confirmScope = $('#confirm-scope')
 const confirmAllow = $('#confirm-allow')
 const confirmDeny = $('#confirm-deny')
+const pickerEl = $('#window-picker')
+const windowList = $('#window-list')
+const pickerOk = $('#picker-ok')
+const pickerCancel = $('#picker-cancel')
 const versionEl = $('#version')
 let loggedIn = false
 let refreshing = false
 let refreshTimer = 0
 let host = null // active host session, see startHost()
 let localId = '' // this PC's PadRelay device id, marked as 本机 in the list
+let lastView = null // last device list, re-rendered on search / filter
+let onlineOnly = false
+let currentDevice = null
+let toastTimer = 0
 
 const defaultHostHelp = '默认关闭。开启后，这台 Windows 电脑会以被控端身份上线，同账号设备可以在自己的设备列表中选择它。'
+
+const ICONS = {
+  phone: '<svg viewBox="0 0 24 24"><rect x="7" y="2.5" width="10" height="19" rx="2.5"/><path d="M11 18.5h2"/></svg>',
+  tablet: '<svg viewBox="0 0 24 24"><rect x="4" y="3" width="16" height="18" rx="2.5"/><path d="M11 18h2"/></svg>',
+  pc: '<svg viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="12" rx="2"/><path d="M8 20h8M12 16v4"/></svg>',
+}
 
 const rememberedServer = localStorage.getItem('tapskip.padrelay.server')
 const rememberedUser = localStorage.getItem('tapskip.padrelay.username')
@@ -41,6 +75,7 @@ hostConfirm.checked = localStorage.getItem('tapskip.host.confirm') !== 'off'
 hostConfirm.addEventListener('change', () => {
   localStorage.setItem('tapskip.host.confirm', hostConfirm.checked ? 'on' : 'off')
 })
+let shareMode = localStorage.getItem('tapskip.host.share') === 'window' ? 'window' : 'screen'
 
 function show(view) {
   loginView.hidden = view !== 'login'
@@ -48,15 +83,46 @@ function show(view) {
   consoleView.hidden = view !== 'console'
 }
 
-function setMessage(text) {
+// Toast: short status line at the bottom; errors stay a little longer.
+function setMessage(text, kind) {
   message.textContent = text || ''
+  window.clearTimeout(toastTimer)
+  if (!text) {
+    message.classList.remove('show', 'error')
+    return
+  }
+  const error = kind === 'error' || (kind === undefined && /失败|错误|无效|无法|断开|拒绝|不支持|请/.test(text))
+  message.classList.toggle('error', error)
+  message.classList.add('show')
+  toastTimer = window.setTimeout(() => message.classList.remove('show'), error ? 6000 : 3500)
 }
 
 function loginLocked(locked) {
   loginButton.disabled = locked
+  loginButton.classList.toggle('busy', locked)
   serverInput.disabled = locked
   usernameInput.disabled = locked
   passwordInput.disabled = locked
+}
+
+function deviceKind(device) {
+  if (String(device.id || '').startsWith('pc-')) return 'pc'
+  const w = Number(device.width) || 0
+  const h = Number(device.height) || 0
+  if (w > 0 && h > 0 && (Math.min(w, h) >= 1200 || Math.max(w, h) / Math.min(w, h) < 1.5)) return 'tablet'
+  return 'phone'
+}
+
+function setShareMode(mode) {
+  shareMode = mode === 'window' ? 'window' : 'screen'
+  localStorage.setItem('tapskip.host.share', shareMode)
+  shareScreen.classList.toggle('on', shareMode === 'screen')
+  shareWindow.classList.toggle('on', shareMode === 'window')
+  shareScreen.setAttribute('aria-pressed', String(shareMode === 'screen'))
+  shareWindow.setAttribute('aria-pressed', String(shareMode === 'window'))
+  shareHelp.textContent = shareMode === 'window'
+    ? '对方只能操作你选择的那个程序窗口；切换程序的按键（Win、Alt+Tab）会被屏蔽。'
+    : '对方可以操作你选择的那块显示器。'
 }
 
 function setHostUI() {
@@ -65,47 +131,86 @@ function setHostUI() {
   const watching = !!(host && host.watching)
   hostToggle.textContent = on ? '停止被控' : '允许被控'
   hostToggle.classList.toggle('danger', on)
-  hostToggle.classList.toggle('secondary', !on)
+  hostToggle.classList.toggle('primary', !on)
   hostConfirm.disabled = on
-  modeBadge.classList.toggle('hosting', on)
+  shareScreen.disabled = on
+  shareWindow.disabled = on
+  const state = !on ? 'off'
+    : host.reconnect ? 'reconnecting'
+      : watching ? (host.allowed ? 'live' : 'waiting')
+        : 'online'
+  hostPanel.dataset.state = state
+  modeBadge.classList.toggle('hosting', on && state !== 'live')
+  modeBadge.classList.toggle('live', state === 'live')
   modeBadge.textContent = !on ? '控制端'
     : host.reconnect ? '控制端 · 重连中'
       : watching ? (host.allowed ? '控制端 · 正在被控制' : host.denied ? '控制端 · 已拒绝' : '控制端 · 等待确认')
         : '控制端 · 被控中'
+  hostState.textContent = {
+    off: '未开启', online: '已上线，等待连接', waiting: host && host.denied ? '已拒绝当前连接' : '等待你确认',
+    live: '正在被控制', reconnecting: '连接中断，正在重连',
+  }[state]
   hostToggle.dataset.mode = info ? (info.h264 ? 'h264' : 'jpeg') : ''
   hostHelp.classList.toggle('warn', !!(on && (host.reconnect || (info && !info.monitorExact))))
+  hostFacts.hidden = !info
   if (!on || !info) {
     hostHelp.textContent = defaultHostHelp
     return
   }
+  factDevice.textContent = `${info.name}（${info.id}）`
+  factVideo.textContent = info.h264 ? `H.264 实时画面 · ${info.width}×${info.height}` : '快照模式（当前环境不支持 H.264 编码）'
+  factScope.textContent = info.monitor
   if (host.reconnect) {
     const r = host.reconnect
     const seconds = Math.max(0, Math.ceil((r.due - Date.now()) / 1000))
     hostHelp.textContent = `与中继的连接中断，${seconds} 秒后进行第 ${r.attempt} 次重连。屏幕共享保持开启；点「停止被控」可以放弃。`
     return
   }
-  const mode = info.h264 ? 'H.264 实时画面' : '快照模式（当前环境不支持 H.264 编码）'
-  const screen = info.monitorExact ? `共享屏幕：${info.monitor}`
-    : `共享屏幕：${info.monitor}。无法确定共享的是哪块屏幕，远程点击位置可能有偏差，建议共享主屏`
   const confirm = info.confirm ? '每次连入都需本机确认' : '无人值守：连入后直接可操作'
-  const state = watching
-    ? (host.allowed ? '有设备正在观看和操作本机。' : host.denied ? '已拒绝当前连接，对方只能看到提示画面。' : '有设备请求连接，等待本机确认。')
-    : '同账号设备可在设备列表中选择它。'
-  hostHelp.textContent = `本机已作为被控端上线：${info.name}（${info.id}），${mode}。${screen}。${confirm}。${state}`
+  const scope = info.windowMode ? '这个窗口' : '共享的屏幕'
+  const status = watching
+    ? (host.allowed ? `对方正在查看和操作${scope}，随时可以点「停止被控」。`
+      : host.denied ? '已拒绝当前连接，对方只能看到提示画面。' : '有设备请求连接，等待你确认。')
+    : `已上线，${confirm}。同账号设备可以在列表里选择本机。`
+  const warn = info.monitorExact ? '' : ' 无法确定共享的是哪块屏幕，远程点击位置可能有偏差，建议共享主屏。'
+  hostHelp.textContent = status + warn
 }
 
 function renderDevices(view) {
+  if (view) lastView = view
+  view = lastView || { devices: [] }
+  const query = searchInput.value.trim().toLowerCase()
+  const all = view.devices || []
+  const others = all.filter((d) => d.id !== localId)
+  const online = others.filter((d) => d.online).length
+  devicesSummary.textContent = others.length
+    ? `${online} 台在线 · 共 ${others.length} 台（不含本机）`
+    : '同账号的在线设备会显示在这里。'
+  // Online devices first, offline next, this PC last.
+  const rank = (d) => (d.id === localId ? 2 : d.online ? 0 : 1)
+  const shown = all.filter((d) => (!onlineOnly || d.online || d.id === localId) &&
+    (!query || `${d.name || ''} ${d.id}`.toLowerCase().includes(query)))
+    .sort((a, b) => rank(a) - rank(b))
   devicesEl.replaceChildren()
-  emptyEl.hidden = view.devices.length > 0
-  for (const device of view.devices) {
+  emptyEl.hidden = shown.length > 0
+  emptyText.textContent = all.length && !shown.length
+    ? '没有符合条件的设备，换个关键词或筛选试试。'
+    : '还没有其他在线设备。在手机上安装 PadRelay 并用同一账号登录，或在另一台电脑上开启「允许被控」。'
+  for (const device of shown) {
     const local = !!localId && device.id === localId
+    const kind = deviceKind(device)
     const card = document.createElement('article')
-    card.className = local ? 'device local' : 'device'
+    card.className = 'device' + (local ? ' local' : device.online ? '' : ' offline')
     card.dataset.device = device.id
+    card.dataset.kind = kind
+    const icon = document.createElement('span')
+    icon.className = 'device-icon'
+    icon.innerHTML = ICONS[kind]
     const head = document.createElement('div')
     head.className = 'device-head'
     const name = document.createElement('b')
     name.textContent = device.name || device.id
+    name.title = device.name || device.id
     const status = document.createElement('span')
     status.className = 'status ' + (local ? 'local' : device.online ? 'online' : 'offline')
     status.textContent = local ? '本机' : device.online ? '在线' : '离线'
@@ -113,16 +218,29 @@ function renderDevices(view) {
     const id = document.createElement('code')
     id.textContent = device.id
     const meta = document.createElement('p')
-    const size = device.width > 0 && device.height > 0 ? `${device.width} × ${device.height}` : '尺寸未知'
-    const caps = Array.isArray(device.caps) && device.caps.length ? device.caps.join(' · ') : '无能力声明'
-    meta.textContent = `${size} · ${caps}`
+    const kindName = { phone: '手机', tablet: '平板', pc: '电脑' }[kind]
+    meta.textContent = device.width > 0 && device.height > 0 ? `${kindName} · ${device.width} × ${device.height}` : `${kindName} · 尺寸未知`
+    const tags = document.createElement('div')
+    tags.className = 'tags'
+    const caps = Array.isArray(device.caps) ? device.caps : []
+    for (const [cap, label] of [['h264', 'H.264'], ['snapshot', '快照'], ['touch', '可操作'], ['root', 'root'], ['rtc2', 'P2P']]) {
+      if (!caps.includes(cap)) continue
+      const tag = document.createElement('span')
+      tag.className = 'tag'
+      tag.textContent = label
+      tags.append(tag)
+    }
     const button = document.createElement('button')
     button.type = 'button'
     // Opening this PC's own console would show the screen inside itself.
-    button.textContent = local ? '本机，无需打开' : device.online ? '打开控制台' : '设备离线'
+    button.textContent = local ? '本机，无需打开' : device.online ? '控制这台设备' : '设备离线'
     button.disabled = local || !device.online
-    button.addEventListener('click', () => openConsole(device))
-    card.append(head, id, meta, button)
+    button.addEventListener('click', (event) => {
+      event.stopPropagation()
+      openConsole(device)
+    })
+    if (!local && device.online) card.addEventListener('click', () => openConsole(device))
+    card.append(icon, head, id, meta, tags, button)
     devicesEl.append(card)
   }
 }
@@ -130,14 +248,16 @@ function renderDevices(view) {
 async function refreshDevices() {
   if (!loggedIn || refreshing || !consoleView.hidden) return
   refreshing = true
+  refreshButton.disabled = true
   try {
     const view = await window.go.main.Desktop.PadRelayDevices()
     localId = view.localId || ''
     renderDevices(view)
   } catch (error) {
-    message.textContent = String(error)
+    setMessage(String(error), 'error')
   } finally {
     refreshing = false
+    refreshButton.disabled = false
   }
 }
 
@@ -145,21 +265,69 @@ async function openConsole(device) {
   try {
     const snapshot = !Array.isArray(device.caps) || !device.caps.includes('h264')
     const url = await window.go.main.Desktop.PadRelayConsole(device.id, snapshot)
+    currentDevice = device
     consoleFrame.src = url
     consoleTitle.textContent = `${device.name || device.id} · ${device.id}`
+    consoleIcon.innerHTML = ICONS[deviceKind(device)]
     show('console')
     backButton.hidden = false
   } catch (error) {
-    message.textContent = String(error)
+    setMessage(String(error), 'error')
   }
 }
 
 function backToDevices() {
+  if (document.fullscreenElement) document.exitFullscreen().catch(() => {})
   consoleFrame.src = 'about:blank'
   consoleTitle.textContent = ''
+  currentDevice = null
   backButton.hidden = true
   show('devices')
   refreshDevices()
+}
+
+// ---- window picker (single-window mode when the capture is ambiguous)
+
+function pickWindow(candidates) {
+  return new Promise((resolve) => {
+    let chosen = null
+    windowList.replaceChildren()
+    pickerOk.disabled = true
+    for (const w of candidates) {
+      const item = document.createElement('li')
+      item.setAttribute('role', 'option')
+      item.setAttribute('aria-selected', 'false')
+      item.tabIndex = 0
+      item.dataset.handle = String(w.handle)
+      const title = document.createElement('b')
+      title.textContent = w.title
+      const size = document.createElement('span')
+      size.textContent = `${w.rect.width} × ${w.rect.height}`
+      const proc = document.createElement('span')
+      proc.textContent = w.process || ''
+      item.append(title, size, proc)
+      const select = () => {
+        chosen = w
+        for (const li of windowList.children) li.setAttribute('aria-selected', String(li === item))
+        pickerOk.disabled = false
+      }
+      item.addEventListener('click', select)
+      item.addEventListener('keydown', (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); select() } })
+      item.addEventListener('dblclick', () => { select(); finish(w) })
+      windowList.append(item)
+    }
+    const finish = (value) => {
+      pickerEl.hidden = true
+      pickerOk.onclick = null
+      pickerCancel.onclick = null
+      resolve(value)
+    }
+    pickerOk.onclick = () => finish(chosen)
+    pickerCancel.onclick = () => finish(null)
+    pickerEl.hidden = false
+    const first = windowList.querySelector('li')
+    if (first) first.focus()
+  })
 }
 
 // ---------------------------------------------------------------- 被控端
@@ -463,10 +631,13 @@ function showConfirm() {
   hideConfirm()
   let left = CONFIRM_SECONDS
   confirmSeconds.textContent = String(left)
+  confirmScope.textContent = host.info && host.info.windowMode ? `窗口 ${host.info.monitor.replace(/^窗口 /, '')}` : '屏幕'
+  confirmBar.style.width = '100%'
   confirmEl.hidden = false
-  confirmAllow.focus()
+  confirmDeny.focus() // safe default: Enter rejects
   host.confirmTimer = window.setInterval(() => {
     left--
+    confirmBar.style.width = `${(left / CONFIRM_SECONDS) * 100}%`
     if (left <= 0) decide(false)
     else confirmSeconds.textContent = String(left)
   }, 1000)
@@ -603,14 +774,18 @@ async function startHost() {
   let unsubscribe = null
   try {
     stream = await navigator.mediaDevices.getDisplayMedia({
-      video: { frameRate: 30, displaySurface: 'monitor' }, audio: false,
+      video: { frameRate: 30, displaySurface: shareMode === 'window' ? 'window' : 'monitor' }, audio: false,
       selfBrowserSurface: 'exclude', monitorTypeSurfaces: 'include',
     })
-    // Remote input maps onto a whole monitor; a window or tab would not line up.
-    const settings = stream.getVideoTracks()[0]?.getSettings?.() || {}
-    if (settings.displaySurface && settings.displaySurface !== 'monitor') {
-      throw new Error('请在共享窗口里选择「整个屏幕」：远程操作需要共享完整的显示器')
+    // Whatever the user picks in the system dialog decides the mode: a monitor
+    // (screen mode) or an application window (input confined to it). Browser
+    // tabs cannot be mapped to the desktop.
+    const track = stream.getVideoTracks()[0]
+    const settings = track?.getSettings?.() || {}
+    if (settings.displaySurface === 'browser') {
+      throw new Error('不支持共享浏览器标签页，请选择「整个屏幕」或一个程序窗口')
     }
+    const windowMode = settings.displaySurface === 'window'
     const video = document.createElement('video')
     video.muted = true
     video.playsInline = true
@@ -628,6 +803,15 @@ async function startHost() {
     })
     await video.play().catch(() => {})
     if (!video.videoWidth || !video.videoHeight) throw new Error('共享画面尺寸无效')
+    let chosenWindow = null
+    if (windowMode) {
+      const match = await window.go.main.Desktop.MatchSharedWindow(track.label || '', video.videoWidth, video.videoHeight)
+      chosenWindow = match.exact ? match.window : await pickWindow(match.candidates || [])
+      if (!chosenWindow) throw new Error('已取消：没有选择要共享的窗口')
+      setShareMode('window')
+    } else {
+      setShareMode('screen')
+    }
     const h264Size = evenSize(video.videoWidth, video.videoHeight, H264_MAX_EDGE)
     const h264 = await h264Supported(h264Size.width, h264Size.height)
     const size = h264 ? h264Size : evenSize(video.videoWidth, video.videoHeight, JPEG_MAX_EDGE)
@@ -639,6 +823,7 @@ async function startHost() {
     const request = {
       width: size.width, height: size.height, h264,
       captureWidth: video.videoWidth, captureHeight: video.videoHeight, confirm: hostConfirm.checked,
+      window: chosenWindow ? chosenWindow.handle : 0,
     }
     host = {
       stream, video, canvas, context, info: null, request, confirm: request.confirm,
@@ -662,7 +847,6 @@ async function startHost() {
       throw new Error('客户端事件通道不可用，无法开启实时画面')
     }
     current.info = await window.go.main.Desktop.PadRelayHostStart(request)
-    const track = stream.getVideoTracks()[0]
     if (track) track.addEventListener('ended', () => {
       if (host === current) stopHost().then(() => setMessage('屏幕共享已停止，已关闭被控'))
     })
@@ -711,7 +895,7 @@ async function stopHost(notifyGo = true) {
 loginForm.addEventListener('submit', async (event) => {
   event.preventDefault()
   loginLocked(true)
-  setMessage('正在登录中继服务器…')
+  setMessage('')
   try {
     const server = serverInput.value.trim()
     const username = usernameInput.value.trim()
@@ -769,6 +953,34 @@ logoutButton.addEventListener('click', async () => {
 
 confirmAllow.addEventListener('click', () => decide(true))
 confirmDeny.addEventListener('click', () => decide(false))
+document.addEventListener('keydown', (event) => {
+  if (event.key === 'Escape' && !confirmEl.hidden) decide(false)
+})
+passwordToggle.addEventListener('click', () => {
+  const visible = passwordInput.type === 'text'
+  passwordInput.type = visible ? 'password' : 'text'
+  passwordToggle.setAttribute('aria-label', visible ? '显示密码' : '隐藏密码')
+  passwordToggle.title = visible ? '显示密码' : '隐藏密码'
+})
+searchInput.addEventListener('input', () => renderDevices())
+for (const [button, value] of [[filterAll, false], [filterOnline, true]]) {
+  button.addEventListener('click', () => {
+    onlineOnly = value
+    filterAll.classList.toggle('on', !value)
+    filterOnline.classList.toggle('on', value)
+    filterAll.setAttribute('aria-pressed', String(!value))
+    filterOnline.setAttribute('aria-pressed', String(value))
+    renderDevices()
+  })
+}
+shareScreen.addEventListener('click', () => setShareMode('screen'))
+shareWindow.addEventListener('click', () => setShareMode('window'))
+consoleReload.addEventListener('click', () => { if (currentDevice) openConsole(currentDevice) })
+consoleFull.addEventListener('click', () => {
+  if (document.fullscreenElement) document.exitFullscreen().catch(() => {})
+  else consoleView.requestFullscreen().catch(() => setMessage('当前窗口不支持全屏', 'error'))
+})
+setShareMode(shareMode)
 
 if (window.go && window.go.main && window.go.main.Desktop && window.go.main.Desktop.Version) {
   window.go.main.Desktop.Version().then((v) => { versionEl.textContent = `PC 客户端 v${v}` }).catch(() => {})

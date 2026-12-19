@@ -6,27 +6,33 @@
 | 组件 | 版本 |
 | --- | --- |
 | TapSkip Windows 客户端 | {{VERSION}}（commit `{{TAPSKIP_COMMIT}}`） |
-| PadRelay 中继 / Android App | {{PADRELAY_VERSION}}（versionCode {{PADRELAY_CODE}}，padrelay commit `{{PADRELAY_COMMIT}}`） |
+| PadRelay 中继 / Android App | {{PADRELAY_VERSION}}（versionCode {{PADRELAY_CODE}}，commit `{{PADRELAY_COMMIT}}`） |
 
 ### 下载哪个文件
 
 | 端 | 文件 | 说明 |
 | --- | --- | --- |
 | Windows 10/11 x64 | `TapSkip-Desktop-*-windows-x64.exe` | 单文件，直接运行；需要 WebView2 Runtime（Windows 11 自带）。未签名，SmartScreen 提示时选「仍要运行」 |
-| Android（arm64） | `PadRelay-Android-*-arm64-test.apk` | **测试签名**，和官方 PadRelay 签名不同：已装官方版的设备要先卸载，否则无法安装。之后的测试版可以直接覆盖安装 |
-| 中继服务器 | `PadRelay-Server-*-<系统>-<架构>` | 解压后运行，见包内 README.txt；浏览器打开 `http://<主机>:8095/` 注册测试账号 |
-| 浏览器 | 无需下载 | 打开中继地址，登录后进入设备控制台 |
+| Android（arm64） | `PadRelay-Android-*-arm64-test.apk` | **测试签名**：如果已装 `v2.0.0-beta.1` 的测试版可以直接覆盖安装；如果装的是旧版官方签名 PadRelay，请先卸载再装 |
+| 中继服务器（含新版网页控制台） | `PadRelay-Server-*-<系统>-<架构>` | **请一并更新服务端包（其中的 `web/` 目录包含新版网页控制台、多指手势、鼠标操作盘与虚拟键盘）**；解压运行见包内 README.txt |
+| 浏览器 | 无需下载 | 打开更新后的中继地址，登录后进入设备控制台 |
 
-### 测试步骤
+### 本版更新亮点
 
-1. 启动中继，注册一个测试账号。
-2. Windows 客户端和 Android App 都用这个账号登录同一个中继。
-3. 按 [验收计划](https://github.com/9904099/tapskip/blob/main/docs/acceptance.md) 执行用例；本版重点是 A1、A2、A3、A6、A7、A8。
-4. 结果按 [测试报告模板](https://github.com/9904099/tapskip/blob/main/docs/test-reports/TEMPLATE.md) 填写，通过 Pull Request 提交，流程见 [CONTRIBUTING](https://github.com/9904099/tapskip/blob/main/CONTRIBUTING.md)。
+- **全端界面焕新与统一视觉（浅色 / 深色自适应）**：
+  - **Windows 客户端**：双栏卡片布局、设备类型识别（手机 / 平板 / 电脑）、搜索与在线筛选、密码显隐切换、圆环倒计时确认弹窗、Toast 状态提示。
+  - **网页首页与控制台**：登录态快捷「我的设备」面板、电脑/平板横屏自适应设备墙、分组工具栏与移动端安全区底栏。
+  - **Android 客户端**：统一 `Ui` 视觉组件体系（支持系统深色模式、水波纹反馈、分组设置卡片、≥44dp 触控区）。
+- **PC 被控支持「整个屏幕」与「单个窗口」两种共享范围**：
+  - 选择**单个窗口**时，远程鼠标坐标实时跟随该窗口位置，键盘输入仅在该窗口处于前台时生效，并自动拦截 `Win`、`Alt+Tab` 等切换程序的按键。
+- **多指手势、放大缩小、鼠标操作盘与屏幕虚拟键盘**：
+  - **多指操作**：单指点击/拖拽（45ms 多指防误触消歧）；双指轻点 = 右键（PC）/ 返回（Android）；双指平行滑动 = 连续 2D 滚轮；双指捏合 = 缩放本地画面（可一键切换为发往远端捏合缩放）；三指拖动 = 平移放大画面，三指轻点 = 中键（PC）/ 多任务（Android）。
+  - **放大缩小**：支持 `100%`–`400%` 画面无级/步进缩放与拖移复位，同时提供「远端放大 / 缩小」（PC `Ctrl+滚轮` / Android 双指缩放）。
+  - **悬浮鼠标操作盘**：可自由拖动与折叠，支持**触控板模式**（驱动高精度远程虚拟光标）与**直触模式**切换，内置独立滚轮滑动条、左键、**拖拽锁**（单手拖窗口/选文字）、双击、中键、右键。
+  - **屏幕虚拟键盘**：支持 `Ctrl / Alt / Shift / Win` 单次武装与双击锁定、动态上档的完整 QWERTY 主键盘（退格/方向键长按连发）、`F1–F12` 与导航编辑键、常用组合键一键发送、顶部中文/长文本上屏栏，以及桌面端**物理键盘直通**开关。
 
-### 本版变化
+### 测试步骤与反馈
 
-- Windows 被控端：H.264 实时画面（WebCodecs），不支持时回退快照
-- 每次有设备连入都要本机确认（可以改为无人值守），确认前只显示提示画面、不执行输入
-- 中继断开自动重连；只操作被共享的那块显示器；设备列表标出本机
-- 被控注册改用登录会话，客户端不再保存密码
+1. 解压并启动本版中继（确保加载本版 `web/` 控制台），注册测试账号。
+2. Windows 客户端与 Android App 登录同一中继账号。
+3. 按 [验收计划](https://github.com/9904099/tapskip/blob/main/docs/acceptance.md) 测试，结果按 [测试报告模板](https://github.com/9904099/tapskip/blob/main/docs/test-reports/TEMPLATE.md) 通过 Pull Request 提交（见 [CONTRIBUTING](https://github.com/9904099/tapskip/blob/main/CONTRIBUTING.md)）。

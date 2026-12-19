@@ -1,0 +1,652 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>PadRelay · 自建远程控制，一个账号连起你的所有设备</title>
+<meta name="description" content="PadRelay 是一套自建的 Android 远程控制系统：同一账号下的设备自动出现在清单里，浏览器、App、小程序都能随时接管。被控端支持 root 无人值守与非 root 双链路。">
+<meta name="theme-color" content="#080b10">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Cdefs%3E%3ClinearGradient id='g' x1='0' y1='0' x2='0' y2='1'%3E%3Cstop offset='0' stop-color='%237EB2FF'/%3E%3Cstop offset='1' stop-color='%232553C4'/%3E%3C/linearGradient%3E%3C/defs%3E%3Crect width='32' height='32' rx='7' fill='url(%23g)'/%3E%3Crect x='10' y='5.6' width='12' height='20.8' rx='2.8' fill='%23fff'/%3E%3Crect x='11.5' y='7.2' width='9' height='15.6' rx='1.5' fill='%230D1524'/%3E%3Ccircle cx='16' cy='15' r='3' fill='none' stroke='%23ffffff' stroke-opacity='.32' stroke-width='.8'/%3E%3Ccircle cx='16' cy='15' r='1.9' fill='%234C8DFF'/%3E%3Crect x='14.3' y='24' width='3.4' height='1' rx='.5' fill='%23C2CFE2'/%3E%3C/svg%3E">
+<link rel="apple-touch-icon" href="/apple-touch-icon.png">
+<style>
+:root{
+  --bg0:#0b0f14; --bg1:#141b24; --bg2:#1b2430; --bg3:#222e3d;
+  --line:#263241; --line2:#314155;
+  --tx:#e8eef6; --tx2:#a3b3c5; --tx3:#6c7e92;
+  --acc:#4c8dff; --acc2:#3564d8; --cyan:#35d0c0;
+  --ok:#3fbf7f; --warn:#e0a95c; --danger:#f26b6b;
+  --r:14px;
+}
+:focus-visible{outline:3px solid rgba(76,141,255,.55);outline-offset:2px}
+@media (prefers-reduced-motion:reduce){*{transition:none!important;animation:none!important}}
+*{box-sizing:border-box}
+html{scroll-behavior:smooth}
+html,body{margin:0;padding:0}
+body{
+  background:var(--bg0);color:var(--tx);
+  font:15px/1.7 -apple-system,BlinkMacSystemFont,"Segoe UI","PingFang SC","Microsoft YaHei",sans-serif;
+  -webkit-font-smoothing:antialiased;overflow-x:hidden;
+}
+a{color:inherit;text-decoration:none}
+button{font:inherit;color:inherit;cursor:pointer;border:0;background:none}
+code{font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace}
+.wrap{max-width:1160px;margin:0 auto;padding:0 24px}
+
+/* ---------------- nav ---------------- */
+.nav{position:sticky;top:0;z-index:40;backdrop-filter:blur(14px);background:rgba(7,10,14,.72);border-bottom:1px solid rgba(36,49,65,.75)}
+.nav .wrap{height:64px;display:flex;align-items:center;gap:30px}
+.logo{display:flex;align-items:center;gap:10px;font-size:16px;font-weight:600;letter-spacing:.2px}
+.logo .mark{width:30px;height:30px;border-radius:9px;background:linear-gradient(145deg,#4c8dff,#2f5fd0);display:grid;place-items:center;box-shadow:0 4px 14px rgba(76,141,255,.32)}
+.logo .mark svg{width:16px;height:16px;stroke:#fff}
+.nav .links{display:flex;gap:26px;font-size:14px;color:var(--tx2)}
+.nav .links a:hover{color:var(--tx)}
+.nav .sp{flex:1}
+.btn{display:inline-flex;align-items:center;justify-content:center;gap:8px;border-radius:10px;padding:9px 16px;font-size:14px;font-weight:500;transition:.18s;white-space:nowrap}
+.btn.ghost{color:var(--tx2);border:1px solid var(--line2)}
+.btn.ghost:hover{color:var(--tx);border-color:#3e566e;background:var(--bg2)}
+.btn.pri{background:linear-gradient(135deg,#4c8dff,#3564d8);color:#fff;box-shadow:0 6px 20px rgba(59,111,224,.28)}
+.btn.pri:hover{transform:translateY(-1px);box-shadow:0 10px 26px rgba(59,111,224,.36)}
+.btn.lg{padding:13px 24px;font-size:15px;border-radius:12px}
+.btn:disabled{opacity:.55;cursor:default;transform:none}
+
+/* ---------------- hero ---------------- */
+.hero{position:relative;padding:76px 0 84px;overflow:hidden}
+.hero::before{
+  content:"";position:absolute;inset:-30% 30% 40% -10%;pointer-events:none;
+  background:radial-gradient(closest-side,rgba(76,141,255,.16),transparent 70%);filter:blur(10px);
+}
+.hero::after{
+  content:"";position:absolute;left:0;right:0;top:0;height:100%;pointer-events:none;opacity:.35;
+  background-image:linear-gradient(rgba(46,63,82,.35) 1px,transparent 1px),linear-gradient(90deg,rgba(46,63,82,.35) 1px,transparent 1px);
+  background-size:46px 46px;
+  mask-image:radial-gradient(ellipse 70% 60% at 50% 30%,#000 20%,transparent 75%);
+  -webkit-mask-image:radial-gradient(ellipse 70% 60% at 50% 30%,#000 20%,transparent 75%);
+}
+.hero .wrap{position:relative;display:grid;grid-template-columns:1.02fr .98fr;gap:56px;align-items:center}
+.tag{display:inline-flex;align-items:center;gap:8px;font-size:12px;color:#9fc3ff;background:rgba(76,141,255,.1);border:1px solid rgba(76,141,255,.28);padding:5px 11px;border-radius:999px;margin-bottom:22px}
+.tag i{width:6px;height:6px;border-radius:50%;background:var(--cyan);box-shadow:0 0 0 3px rgba(53,208,192,.14)}
+h1{font-size:46px;line-height:1.18;margin:0 0 18px;letter-spacing:-.5px;font-weight:650}
+h1 em{font-style:normal;background:linear-gradient(100deg,#7fb0ff,#9fe6dd);-webkit-background-clip:text;background-clip:text;color:transparent}
+.lede{font-size:16px;color:var(--tx2);max-width:520px;margin:0 0 30px}
+.cta{display:flex;gap:12px;flex-wrap:wrap;margin-bottom:26px}
+.meta-row{display:flex;gap:22px;flex-wrap:wrap;font-size:13px;color:var(--tx3)}
+.meta-row b{color:var(--tx2);font-weight:500}
+.meta-row span{display:flex;align-items:center;gap:7px}
+.meta-row svg{width:14px;height:14px;stroke:var(--ok)}
+
+/* hero mock */
+.hero-art{position:relative}
+.hero-art::before{content:"";position:absolute;inset:8% -6% -8% 6%;background:radial-gradient(closest-side,rgba(53,208,192,.15),transparent 72%);filter:blur(18px)}
+.mock{position:relative;border-radius:18px;border:1px solid var(--line);background:linear-gradient(180deg,#111923,#0b1118);box-shadow:0 30px 80px rgba(0,0,0,.55),inset 0 1px 0 rgba(255,255,255,.04);overflow:hidden}
+.mock .bar{height:34px;display:flex;align-items:center;gap:6px;padding:0 12px;background:#0f1720;border-bottom:1px solid #1d2937}
+.mock .bar i{width:8px;height:8px;border-radius:50%;background:#2c3a4a}
+.mock .bar .u{margin-left:10px;font-size:10px;color:#5d7086;font-family:ui-monospace,monospace}
+.mock .body{display:grid;grid-template-columns:112px 1fr;height:286px}
+.mock .side{background:#0c131b;border-right:1px solid #1b2634;padding:10px 8px;display:flex;flex-direction:column;gap:7px}
+.mock .side .t{font-size:8px;color:#5d7086;letter-spacing:1px;margin:2px 0 2px 3px}
+.mock .d{background:#131d28;border:1px solid #22303f;border-radius:6px;padding:6px 7px}
+.mock .d.on{border-color:rgba(76,141,255,.5);box-shadow:inset 2px 0 0 #4c8dff}
+.mock .d .n{font-size:9px;color:#c9d8e8;display:flex;align-items:center;gap:4px}
+.mock .d .n i{width:5px;height:5px;border-radius:50%;background:#3fbf7f}
+.mock .d .m{font-size:7px;color:#5d7086;margin-top:2px}
+.mock .screen{position:relative;background:radial-gradient(120% 110% at 30% 0%,#152c3d,#0a141d 58%,#0c1a1c);overflow:hidden}
+.mock .ui{position:absolute;inset:26px 12px 10px;display:flex;flex-direction:column;gap:9px}
+.mock .ui .status{display:flex;justify-content:flex-end;gap:3px}
+.mock .ui .status i{width:9px;height:4px;border-radius:2px;background:#31485f}
+.mock .ui .apps{display:grid;grid-template-columns:repeat(4,1fr);gap:8px}
+.mock .ui .apps s{aspect-ratio:1;border-radius:8px;background:linear-gradient(155deg,#25415c,#16283a);border:1px solid rgba(120,170,220,.12);text-decoration:none}
+.mock .ui .apps s:nth-child(3n){background:linear-gradient(155deg,#1f3d3a,#132625);border-color:rgba(90,200,180,.14)}
+.mock .ui .apps s:nth-child(4n){background:linear-gradient(155deg,#2a3450,#171e2e)}
+.mock .ui .dock{margin-top:auto;display:flex;gap:7px;justify-content:center;padding:5px 8px;border-radius:10px;background:rgba(140,180,220,.07);border:1px solid rgba(140,180,220,.1)}
+.mock .ui .dock s{width:16px;height:16px;border-radius:5px;background:#2a4258;text-decoration:none}
+.mock .ui .cap{font-size:7px;color:#54697f;text-align:center;letter-spacing:.4px}
+.mock .screen .hud{position:absolute;left:8px;top:8px;font-size:7px;color:#5d7086;background:rgba(7,10,14,.6);border:1px solid #1e2a38;padding:2px 6px;border-radius:4px}
+.mock .screen .buttons{position:absolute;right:8px;top:8px;display:flex;flex-direction:column;gap:4px}
+.mock .screen .buttons s{width:16px;height:16px;border-radius:5px;background:rgba(20,29,39,.9);border:1px solid #243141;text-decoration:none;display:grid;place-items:center;font-size:7px;color:#8ba0b6}
+.mock .foot{height:24px;display:flex;align-items:center;gap:14px;padding:0 10px;font-size:8px;color:#5d7086;border-top:1px solid #1b2634;background:#0c131b}
+
+/* ---------------- sections ---------------- */
+section{padding:78px 0}
+.sec-head{max-width:640px;margin-bottom:44px}
+.kicker{font-size:12px;letter-spacing:1.6px;color:var(--acc);text-transform:uppercase;margin-bottom:12px;font-weight:600}
+h2{font-size:31px;line-height:1.28;margin:0 0 14px;letter-spacing:-.3px;font-weight:620}
+.sec-head p{color:var(--tx2);margin:0;font-size:15px}
+.grid{display:grid;grid-template-columns:repeat(3,1fr);gap:18px}
+.card{position:relative;background:linear-gradient(180deg,#131c26,#0e151d);border:1px solid var(--line);border-radius:var(--r);padding:24px;transition:.2s}
+.card:hover{border-color:rgba(76,141,255,.42);transform:translateY(-3px);box-shadow:0 18px 40px rgba(0,0,0,.35)}
+.card .ico{width:38px;height:38px;border-radius:11px;display:grid;place-items:center;background:rgba(76,141,255,.1);border:1px solid rgba(76,141,255,.22);margin-bottom:16px}
+.card .ico svg{width:19px;height:19px;stroke:#7fb0ff}
+.card h3{font-size:16px;margin:0 0 8px;font-weight:580}
+.card p{margin:0;font-size:13.5px;color:var(--tx3);line-height:1.68}
+.card .tags{display:flex;gap:6px;flex-wrap:wrap;margin-top:14px}
+.card .tags b{font-size:11px;font-weight:450;color:#94aec8;background:#18222e;border:1px solid #263444;padding:2px 7px;border-radius:5px}
+
+#how{background:linear-gradient(180deg,transparent,rgba(13,19,26,.7) 30%,rgba(13,19,26,.7) 70%,transparent)}
+.steps{display:grid;grid-template-columns:repeat(3,1fr);gap:16px;counter-reset:s}
+.step{position:relative;padding:26px 22px;border-radius:var(--r);border:1px solid var(--line);background:var(--bg1)}
+.step .num{font-size:11px;font-weight:600;color:var(--acc);letter-spacing:1px;margin-bottom:12px}
+.step h3{font-size:15px;margin:0 0 7px;font-weight:580}
+.step p{margin:0;font-size:13px;color:var(--tx3)}
+.step code{font-size:12px;color:#9fc3ff;background:rgba(76,141,255,.08);padding:1px 5px;border-radius:4px}
+
+/* download */
+.dl{display:grid;grid-template-columns:1.15fr .85fr;gap:26px;align-items:stretch}
+.dl-box{border:1px solid var(--line);border-radius:18px;padding:32px;background:
+  radial-gradient(120% 100% at 0% 0%,rgba(76,141,255,.14),transparent 55%),
+  linear-gradient(180deg,#121b25,#0c131a)}
+.dl-box h2{font-size:26px;margin-bottom:10px}
+.dl-box .sub{color:var(--tx2);font-size:14px;margin:0 0 24px}
+.dl-actions{display:flex;gap:12px;flex-wrap:wrap;margin-bottom:22px}
+.dl-info{display:grid;grid-template-columns:repeat(3,1fr);gap:12px;padding-top:20px;border-top:1px solid var(--line)}
+.dl-info div span{display:block;font-size:11px;color:var(--tx3);margin-bottom:3px}
+.dl-info div b{font-size:13px;font-weight:500;color:var(--tx2);font-family:ui-monospace,monospace}
+.dl-side{border:1px solid var(--line);border-radius:18px;padding:28px;background:var(--bg1)}
+.dl-side h3{font-size:14px;margin:0 0 16px;font-weight:560;color:var(--tx2)}
+.dl-side ul{list-style:none;margin:0;padding:0;display:flex;flex-direction:column;gap:13px}
+.dl-side li{display:flex;gap:10px;font-size:13px;color:var(--tx3);line-height:1.6}
+.dl-side li svg{width:15px;height:15px;flex:none;margin-top:3px;stroke:var(--ok)}
+.dl-side .note{margin-top:20px;padding-top:16px;border-top:1px dashed var(--line);font-size:12px;color:var(--tx3)}
+
+/* footer */
+footer{border-top:1px solid var(--line);padding:34px 0;color:var(--tx3);font-size:13px}
+footer .wrap{display:flex;align-items:center;gap:16px;flex-wrap:wrap}
+footer .sp{flex:1}
+footer a:hover{color:var(--tx2)}
+
+/* modal */
+.modal{position:fixed;inset:0;z-index:80;display:none;align-items:center;justify-content:center;padding:20px;background:rgba(4,7,10,.78);backdrop-filter:blur(6px)}
+.modal.show{display:flex}
+.sheet{width:100%;max-width:408px;background:linear-gradient(180deg,#16202b,#101821);border:1px solid var(--line2);border-radius:18px;padding:30px;box-shadow:0 40px 90px rgba(0,0,0,.7);position:relative}
+.sheet .x{position:absolute;right:14px;top:12px;width:30px;height:30px;border-radius:8px;color:var(--tx3);display:grid;place-items:center;font-size:18px}
+.sheet .x:hover{background:var(--bg3);color:var(--tx)}
+.sheet h3{font-size:19px;margin:0 0 6px;font-weight:600}
+.sheet .hint{font-size:12.5px;color:var(--tx3);margin:0 0 20px}
+.tabs{display:flex;gap:6px;background:#0b1118;border:1px solid var(--line);border-radius:10px;padding:4px;margin-bottom:18px}
+.tabs button{flex:1;padding:8px;border-radius:7px;font-size:13px;color:var(--tx3);transition:.15s}
+.tabs button.on{background:var(--bg3);color:var(--tx);box-shadow:0 1px 0 rgba(255,255,255,.04)}
+.field{margin-bottom:11px}
+.field input{width:100%;background:#0a1017;border:1px solid var(--line);border-radius:9px;padding:11px 13px;color:var(--tx);outline:none;font-size:14px;transition:.15s}
+.field input:focus{border-color:var(--acc);box-shadow:0 0 0 3px rgba(76,141,255,.13)}
+.field input::placeholder{color:#4e6175}
+.err{min-height:20px;font-size:12.5px;color:#e87575;margin:2px 0 6px}
+.sheet .btn.pri{width:100%;padding:11px}
+.sheet .tip{margin:14px 0 0;font-size:11.5px;color:var(--tx3);line-height:1.65}
+
+@media (max-width:960px){
+  .hero .wrap{grid-template-columns:1fr;gap:40px}
+  .hero{padding:52px 0 60px}
+  h1{font-size:36px}
+  .grid,.steps{grid-template-columns:1fr 1fr}
+  .dl{grid-template-columns:1fr}
+  .hero-art{order:2}
+  .nav .links{display:none}
+}
+@media (max-width:640px){
+  .wrap{padding:0 16px}
+  h1{font-size:28px;letter-spacing:-.2px}
+  h2{font-size:23px}
+  .grid,.steps{grid-template-columns:1fr}
+  section{padding:52px 0}
+  .dl-info{grid-template-columns:1fr 1fr}
+  .hero{padding:34px 0 44px}
+  .mock .body{grid-template-columns:86px 1fr;height:218px}
+  .mock .ui{inset:20px 10px 8px;gap:7px}
+  .cta{flex-direction:column;align-items:stretch;gap:10px}
+  .cta .btn{width:100%}
+  .nav .wrap{gap:10px;height:58px}
+  .nav .btn{padding:7px 11px;font-size:13px}
+  .nav .btn.ghost{max-width:112px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+  .logo{font-size:15px}
+  .logo .mark{width:27px;height:27px}
+  .meta-row{gap:10px 16px;font-size:12px}
+  .dl-box,.dl-side{padding:22px}
+  .sheet{padding:24px}
+  .mock .ui .cap{font-size:6px}
+}
+@media (max-width:400px){
+  h1{font-size:25px}
+  .mock .body{grid-template-columns:80px 1fr}
+  .mock .side .t{font-size:7px}
+  .mock .d .n{font-size:8px}
+}
+/* ---------------- logged-in my devices & polish ---------------- */
+.my-sec{padding:36px 0 12px;display:none}
+.my-sec.on{display:block}
+.my-box{background:var(--bg1);border:1px solid var(--line);border-radius:18px;padding:22px 24px}
+.my-head{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;margin-bottom:16px}
+.my-head h2{margin:0;font-size:19px}
+.my-head .sub{font-size:13px;color:var(--tx2);margin-top:2px}
+.my-tools{display:flex;align-items:center;gap:8px}
+.my-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(250px,1fr));gap:12px}
+.dcard{display:grid;grid-template-columns:44px minmax(0,1fr);gap:4px 12px;align-items:center;background:var(--bg2);border:1px solid var(--line);border-radius:14px;padding:15px;cursor:pointer;transition:.16s;text-align:left}
+.dcard:hover{border-color:var(--acc);transform:translateY(-1px);background:var(--bg3)}
+.dcard.off{opacity:.68}
+.dcard .dico{grid-row:span 2;width:44px;height:44px;border-radius:12px;display:grid;place-items:center;background:rgba(76,141,255,.14);color:var(--acc)}
+.dcard.off .dico{background:rgba(255,255,255,.05);color:var(--tx3)}
+.dcard .dico svg{width:22px;height:22px;stroke:currentColor;fill:none;stroke-width:2;stroke-linecap:round;stroke-linejoin:round}
+.dcard .dtop{display:flex;align-items:center;justify-content:space-between;gap:8px;min-width:0}
+.dcard .dname{font-weight:600;font-size:14.5px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.spill{display:inline-flex;align-items:center;gap:6px;padding:2px 9px;border-radius:999px;font-size:11.5px;font-weight:600;white-space:nowrap;background:rgba(255,255,255,.06);color:var(--tx3)}
+.spill::before{content:"";width:7px;height:7px;border-radius:50%;background:currentColor}
+.spill.live{background:rgba(63,191,127,.14);color:var(--ok)}
+.dcard .dmeta{font-size:12px;color:var(--tx3);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.my-empty{padding:26px 16px;text-align:center;color:var(--tx2);font-size:13.5px;background:var(--bg2);border:1px dashed var(--line2);border-radius:14px}
+.pw-wrap{position:relative}
+.pw-wrap input{padding-right:42px!important}
+.pw-eye{position:absolute;right:8px;top:50%;transform:translateY(-50%);width:32px;height:32px;border-radius:8px;display:grid;place-items:center;color:var(--tx3)}
+.pw-eye:hover{color:var(--tx);background:rgba(255,255,255,.06)}
+.btn .spin{display:none;width:14px;height:14px;border-radius:50%;border:2px solid rgba(255,255,255,.4);border-top-color:#fff;animation:idxspin .8s linear infinite}
+.btn.busy .spin{display:inline-block}
+@keyframes idxspin{to{transform:rotate(360deg)}}
+.idx-toast{position:fixed;left:50%;bottom:24px;transform:translate(-50%,12px);padding:10px 16px;border-radius:12px;background:#1b2430;border:1px solid var(--line2);color:var(--tx);font-size:13px;box-shadow:0 12px 32px rgba(0,0,0,.45);opacity:0;pointer-events:none;transition:.2s;z-index:80}
+.idx-toast.show{opacity:1;transform:translate(-50%,0)}
+</style>
+</head>
+<body>
+
+<header class="nav">
+  <div class="wrap">
+    <a class="logo" href="/">
+      <span class="mark"><svg viewBox="0 0 24 24" fill="none" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="12" rx="2"/><path d="M8 20h8M12 16v4"/></svg></span>
+      PadRelay
+    </a>
+    <nav class="links">
+      <a href="#features">功能</a>
+      <a href="#how">如何工作</a>
+      <a href="#download">下载</a>
+    </nav>
+    <div class="sp"></div>
+    <button class="btn ghost" id="navLogin">登录</button>
+    <button class="btn pri" id="navConsole">进入控制台</button>
+  </div>
+</header>
+
+<main>
+<section class="hero">
+  <div class="wrap">
+    <div>
+      <div class="tag"><i></i> 自建服务端 · 设备不经过第三方中转</div>
+      <h1>一个账号，<br>把你名下的设备<em>随时接管</em></h1>
+      <p class="lede">PadRelay / TapSkip 是一套自建的跨屏双向远程控制系统。手机、平板与 Windows 电脑用同一账号注册后自动出现在清单里，浏览器、手机 App、PC 客户端都能随时接管画面、触控与键鼠。</p>
+      <div class="cta">
+        <a class="btn pri lg" href="/download/padrelay.apk" id="heroDownload">
+          <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3v12m0 0l-4-4m4 4l4-4M5 21h14"/></svg>
+          下载 Android 客户端
+        </a>
+        <button class="btn ghost lg" id="heroConsole">进入控制台</button>
+      </div>
+      <div class="meta-row">
+        <span><svg viewBox="0 0 24 24" fill="none" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M20 6L9 17l-5-5"/></svg><b>root 无人值守</b></span>
+        <span><svg viewBox="0 0 24 24" fill="none" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M20 6L9 17l-5-5"/></svg><b>H.264 实时画面</b></span>
+        <span><svg viewBox="0 0 24 24" fill="none" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M20 6L9 17l-5-5"/></svg><b>Web / App / 小程序</b></span>
+      </div>
+    </div>
+
+    <div class="hero-art">
+      <div class="mock">
+        <div class="bar"><i></i><i></i><i></i><span class="u">padrelay.example.com/console</span></div>
+        <div class="body">
+          <div class="side">
+            <div class="t">我的设备 (2)</div>
+            <div class="d on"><div class="n"><i></i>MatePad 11</div><div class="m">在线 · 2560×1600</div></div>
+            <div class="d"><div class="n"><i style="background:#4a5a6b"></i>Xiaomi 8</div><div class="m">离线 · root</div></div>
+            <div class="d" style="opacity:.6;border-style:dashed"><div class="n" style="color:#5d7086">+ 新设备</div></div>
+          </div>
+          <div class="screen">
+            <div class="hud">实时 H.264 · 60fps</div>
+            <div class="buttons"><s>⏻</s><s>←</s><s>●</s></div>
+            <div class="ui">
+              <div class="status"><i></i><i></i><i></i></div>
+              <div class="apps"><s></s><s></s><s></s><s></s><s></s><s></s><s></s><s></s></div>
+              <div class="dock"><s></s><s></s><s></s><s></s><s></s></div>
+              <div class="cap">MatePad 11 · 2560 × 1600 · 单击 / 拖动即可操作</div>
+            </div>
+          </div>
+        </div>
+        <div class="foot"><span>帧率 58.4 fps</span><span>码率 1.9 MB/s</span><span>延迟 42 ms</span></div>
+      </div>
+    </div>
+  </div>
+</section>
+
+<section class="my-sec" id="myDevicesSec" aria-labelledby="myDevTitle">
+  <div class="wrap">
+    <div class="my-box">
+      <div class="my-head">
+        <div>
+          <h2 id="myDevTitle">我的设备</h2>
+          <div class="sub" id="myDevSub">正在读取在线设备…</div>
+        </div>
+        <div class="my-tools">
+          <button class="btn ghost" id="myRefresh" type="button">刷新列表</button>
+          <a class="btn pri" href="/console">打开完整控制台</a>
+          <button class="btn ghost" id="myLogout" type="button">退出登录</button>
+        </div>
+      </div>
+      <div id="myDevGrid" class="my-grid"></div>
+    </div>
+  </div>
+</section>
+
+<section id="features">
+  <div class="wrap">
+    <div class="sec-head">
+      <div class="kicker">Capabilities</div>
+      <h2>为长时间挂着而设计</h2>
+      <p>不是一次性的投屏工具，而是一套可以常驻、可被反复接管的设备接入层。</p>
+    </div>
+    <div class="grid">
+      <div class="card">
+        <div class="ico"><svg viewBox="0 0 24 24" fill="none" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="4" width="20" height="14" rx="2"/><path d="M8 21h8"/></svg></div>
+        <h3>同账号设备清单</h3>
+        <p>被控端用账号登录后自动注册到服务端，控制端打开就是设备列表，在线状态、分辨率、是否 root 一目了然。</p>
+        <div class="tags"><b>免手工配对</b><b>多设备</b></div>
+      </div>
+      <div class="card">
+        <div class="ico"><svg viewBox="0 0 24 24" fill="none" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M3 12h4l3 8 4-16 3 8h4"/></svg></div>
+        <h3>H.264 实时画面</h3>
+        <p>被控端硬编码推流，浏览器用 MSE 直接解码；没有 MSE 的 WebView 自动降级为服务端 JPEG 快照。</p>
+        <div class="tags"><b>低延迟</b><b>自适应降级</b></div>
+      </div>
+      <div class="card">
+        <div class="ico"><svg viewBox="0 0 24 24" fill="none" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M9 3v4M15 3v4"/><rect x="5" y="7" width="14" height="13" rx="3"/><path d="M10 13h4"/></svg></div>
+        <h3>触控与按键直达</h3>
+        <p>点按、拖动、返回、主页、多任务、电源键都能下发；触控坐标按归一化传输，不同屏幕尺寸不会错位。</p>
+        <div class="tags"><b>手势</b><b>系统按键</b></div>
+      </div>
+      <div class="card">
+        <div class="ico"><svg viewBox="0 0 24 24" fill="none" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M12 2l8 4v6c0 5-3.4 8.4-8 10-4.6-1.6-8-5-8-10V6z"/><path d="M9 12l2 2 4-4"/></svg></div>
+        <h3>root 无人值守</h3>
+        <p>有 root 时走 screenrecord 管道 + su 注入，开机自启后不需要任何人在设备前点授权，适合长期挂机。</p>
+        <div class="tags"><b>开机自启</b><b>免确认</b></div>
+      </div>
+      <div class="card">
+        <div class="ico"><svg viewBox="0 0 24 24" fill="none" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><rect x="6" y="2" width="12" height="20" rx="3"/><path d="M11 18h2"/></svg></div>
+        <h3>非 root 也能用</h3>
+        <p>没有 root 时改走 MediaProjection + 无障碍注入，重启后需要手动确认一次录屏授权，其余能力一致。</p>
+        <div class="tags"><b>免 root</b><b>无障碍</b></div>
+      </div>
+      <div class="card">
+        <div class="ico"><svg viewBox="0 0 24 24" fill="none" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="3" width="7" height="7" rx="1.5"/><rect x="3" y="14" width="7" height="7" rx="1.5"/><rect x="14" y="14" width="7" height="7" rx="1.5"/></svg></div>
+        <h3>三端同一个入口</h3>
+        <p>网页、Android App、微信小程序共用一套账号与信令；服务端是单个 Go 二进制，跑在自己的 NAS 上即可。</p>
+        <div class="tags"><b>Web</b><b>App</b><b>小程序</b></div>
+      </div>
+    </div>
+  </div>
+</section>
+
+<section id="how">
+  <div class="wrap">
+    <div class="sec-head">
+      <div class="kicker">How it works</div>
+      <h2>三步接进来</h2>
+      <p>账号是唯一的身份边界：设备归属账号，控制端也只能看到自己账号下的设备。</p>
+    </div>
+    <div class="steps">
+      <div class="step">
+        <div class="num">STEP 01</div>
+        <h3>注册账号</h3>
+        <p>在官网注册后登录，服务端用 PBKDF2 存储口令，会话由 HMAC 签名，不保存明文密码。</p>
+      </div>
+      <div class="step">
+        <div class="num">STEP 02</div>
+        <h3>被控端启用</h3>
+        <p>在 App 的「设置 → 被控端」填同一账号，选择 root 或非 root 链路，启用后设备自动上线。</p>
+      </div>
+      <div class="step">
+        <div class="num">STEP 03</div>
+        <h3>任意端接管</h3>
+        <p>打开 <code>/console</code>，从清单里点一台设备就能看到画面并操作；换设备登录也是同一份清单。</p>
+      </div>
+    </div>
+  </div>
+</section>
+
+<section id="download">
+  <div class="wrap">
+    <div class="dl">
+      <div class="dl-box">
+        <h2>下载 Android 客户端</h2>
+        <p class="sub">一个 APK 同时具备被控与控制两种角色：主界面是控制端，被控配置在「设置」里。</p>
+        <div class="dl-actions">
+          <a class="btn pri lg" href="/download/padrelay.apk" id="dlBtn">
+            <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3v12m0 0l-4-4m4 4l4-4M5 21h14"/></svg>
+            下载 <span id="dlVer">APK</span>
+          </a>
+          <button class="btn ghost lg" id="dlConsole">打开网页控制台</button>
+        </div>
+        <div class="dl-info">
+          <div><span>版本</span><b id="iVer">—</b></div>
+          <div><span>大小</span><b id="iSize">—</b></div>
+          <div><span>更新</span><b id="iDate">—</b></div>
+        </div>
+        <div style="margin-top:14px;font-size:11.5px;color:var(--tx3)">SHA-256 <code id="iSha" style="color:#7e93a9;word-break:break-all">—</code></div>
+      </div>
+      <div class="dl-side">
+        <h3>安装前请确认</h3>
+        <ul>
+          <li><svg viewBox="0 0 24 24" fill="none" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M20 6L9 17l-5-5"/></svg>系统 Android 8.0 及以上（minSdk 26）</li>
+          <li><svg viewBox="0 0 24 24" fill="none" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M20 6L9 17l-5-5"/></svg>首次安装需允许「安装未知来源应用」</li>
+          <li><svg viewBox="0 0 24 24" fill="none" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M20 6L9 17l-5-5"/></svg>非 root 模式需手动授予录屏与无障碍权限</li>
+          <li><svg viewBox="0 0 24 24" fill="none" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M20 6L9 17l-5-5"/></svg>root 模式需要设备已获取 root 并允许 su</li>
+        </ul>
+        <div class="note">安装包由自建服务端直接分发，不经过任何应用市场。升级会覆盖安装并保留已配置的账号。</div>
+      </div>
+    </div>
+  </div>
+</section>
+</main>
+
+<footer>
+  <div class="wrap">
+    <span>PadRelay · 自建远程控制</span>
+    <span class="sp"></span>
+    <a href="#features">功能</a>
+    <a href="#download">下载</a>
+    <a href="/console">控制台</a>
+    <span style="color:#42566a">服务端运行于私有 NAS</span>
+  </div>
+</footer>
+
+<div class="modal" id="modal">
+  <div class="sheet">
+    <button class="x" id="mClose" aria-label="关闭">×</button>
+    <h3 id="mTitle">登录 PadRelay</h3>
+    <p class="hint" id="mHint">登录后即可进入控制台，管理你账号下的设备。</p>
+    <div class="tabs">
+      <button id="tabLogin" class="on">登录</button>
+      <button id="tabReg">注册账号</button>
+    </div>
+    <form id="authForm" autocomplete="on" novalidate>
+      <div class="field"><input id="fUser" name="username" placeholder="账号（3-32 位字母 / 数字 / ._-）" autocomplete="username" autocapitalize="off" spellcheck="false"></div>
+      <div class="field pw-wrap">
+        <input id="fPass" name="password" type="password" placeholder="密码（至少 6 位）" autocomplete="current-password">
+        <button class="pw-eye" id="btnPwEye" type="button" aria-label="显示密码" title="显示密码"><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M2 12s3.6-7 10-7 10 7 10 7-3.6 7-10 7S2 12 2 12z"/><circle cx="12" cy="12" r="3"/></svg></button>
+      </div>
+      <div class="field" id="fPass2Wrap" style="display:none"><input id="fPass2" type="password" placeholder="确认密码" autocomplete="new-password"></div>
+      <div class="field" id="fInviteWrap" style="display:none"><input id="fInvite" placeholder="邀请码（服务端要求时填写）"></div>
+      <div class="err" id="mErr" role="alert" aria-live="polite"></div>
+      <button class="btn pri" id="mSubmit" type="submit"><span class="spin" aria-hidden="true"></span><span id="mSubmitTxt">登录</span></button>
+    </form>
+    <p class="tip">被控端在手机 App 或 Windows 客户端里用<b>同一个账号</b>启用；登录状态仅保存在本机。</p>
+  </div>
+</div>
+<div class="idx-toast" id="idxToast" role="status" aria-live="polite"></div>
+
+<script>
+(function(){
+  'use strict';
+  var $=function(id){return document.getElementById(id);};
+  var mode='login', next='/console', loggedIn=false, username='';
+  var qs=new URLSearchParams(location.search);
+  next = qs.get('next') || '/console';
+
+  function fmtSize(n){
+    if(!n) return '—';
+    if(n<1024) return n+' B';
+    if(n<1048576) return (n/1024).toFixed(0)+' KB';
+    return (n/1048576).toFixed(1)+' MB';
+  }
+  function openModal(m){
+    mode=m||'login'; applyMode();
+    $('mErr').textContent='';
+    $('modal').classList.add('show');
+    setTimeout(function(){ $('fUser').focus(); },60);
+  }
+  function closeModal(){ $('modal').classList.remove('show'); }
+  function applyMode(){
+    var reg = mode==='register';
+    $('tabLogin').className = reg?'':'on';
+    $('tabReg').className = reg?'on':'';
+    $('fPass2Wrap').style.display = reg?'block':'none';
+    $('fInviteWrap').style.display = reg?'block':'none';
+    $('mSubmitTxt').textContent = reg?'注册并登录':'登录';
+    $('mTitle').textContent = reg?'注册账号':'登录账号';
+    $('fPass').setAttribute('autocomplete', reg?'new-password':'current-password');
+  }
+
+  function refreshNav(){
+    if(loggedIn){
+      $('navLogin').textContent = username==='*'?'运维管理员':username;
+      $('navLogin').onclick = function(){ location.href='/console'; };
+      $('navConsole').textContent = '进入控制台';
+    }else{
+      $('navLogin').textContent = '登录';
+      $('navLogin').onclick = function(){ openModal('login'); };
+      $('navConsole').textContent = '进入控制台';
+    }
+  }
+
+  function submit(){
+    var u=$('fUser').value.trim(), p=$('fPass').value;
+    if(!u||!p){ $('mErr').textContent='请填写账号和密码'; return; }
+    var body={username:u,password:p}, path='/api/login';
+    if(mode==='register'){
+      if(p!==$('fPass2').value){ $('mErr').textContent='两次输入的密码不一致'; return; }
+      if(p.length<6){ $('mErr').textContent='密码至少 6 位'; return; }
+      body.invite=$('fInvite').value.trim();
+      path='/api/register';
+    }
+    $('mSubmit').disabled=true; $('mSubmit').classList.add('busy'); $('mErr').textContent='';
+    fetch(path,{method:'POST',headers:{'Content-Type':'application/json'},credentials:'same-origin',body:JSON.stringify(body)})
+      .then(function(r){
+        return r.text().then(function(t){
+          if(!r.ok) throw new Error(t.trim()||('HTTP '+r.status));
+          try{ return JSON.parse(t); }catch(e){ throw new Error('服务端返回异常'); }
+        });
+      })
+      .then(function(j){
+        loggedIn=true; username=j.username||u;
+        try{ sessionStorage.setItem('padrelay_s', j.session||''); }catch(e){}
+        refreshNav();
+        location.href = next;
+      })
+      .catch(function(e){ $('mErr').textContent=e.message; })
+      .then(function(){ $('mSubmit').disabled=false; $('mSubmit').classList.remove('busy'); });
+  }
+
+  var toastTimer=0;
+  function showToast(msg){
+    var el=$('idxToast'); if(!el) return;
+    el.textContent=msg||''; clearTimeout(toastTimer);
+    if(!msg){ el.classList.remove('show'); return; }
+    el.classList.add('show');
+    toastTimer=setTimeout(function(){ el.classList.remove('show'); }, 3200);
+  }
+  function esc(s){ return String(s||'').replace(/[&<>"]/g,function(c){return {'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c];}); }
+  var DEV_ICONS={
+    phone:'<svg viewBox="0 0 24 24"><rect x="7" y="2.5" width="10" height="19" rx="2.5"/><path d="M11 18.5h2"/></svg>',
+    tablet:'<svg viewBox="0 0 24 24"><rect x="4" y="3" width="16" height="18" rx="2.5"/><path d="M11 18h2"/></svg>',
+    pc:'<svg viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="12" rx="2"/><path d="M8 20h8M12 16v4"/></svg>'
+  };
+  function devKind(d){
+    if(String(d.id||'').indexOf('pc-')===0) return 'pc';
+    var w=+d.width||0, h=+d.height||0;
+    if(w>0 && h>0 && (Math.min(w,h)>=1200 || Math.max(w,h)/Math.min(w,h)<1.5)) return 'tablet';
+    return 'phone';
+  }
+  function loadMyDevices(){
+    var sec=$('myDevicesSec'); if(!sec) return;
+    if(!loggedIn){ sec.classList.remove('on'); return; }
+    sec.classList.add('on');
+    fetch('/api/devices',{credentials:'same-origin'})
+      .then(function(r){ return r.ok ? r.json() : {devices:[]}; })
+      .then(function(j){
+        var list=(j&&j.devices)||[];
+        var online=list.filter(function(d){return d.online;}).length;
+        $('myDevSub').textContent = (username==='*'?'运维管理员':('账号：'+username)) + ' · ' + online + ' 台在线 / 共 ' + list.length + ' 台';
+        var grid=$('myDevGrid');
+        if(!list.length){
+          grid.innerHTML='<div class="my-empty" style="grid-column:1/-1">此账号下还没有已注册设备。在 Android App 或 Windows 客户端里登录同一账号并开启「允许被控」后，设备会自动出现在这里。</div>';
+          return;
+        }
+        list.sort(function(a,b){ return (b.online?1:0)-(a.online?1:0); });
+        grid.innerHTML=list.map(function(d){
+          var k=devKind(d), kn={phone:'手机',tablet:'平板',pc:'电脑'}[k];
+          var sz=(d.width&&d.height)?(d.width+'×'+d.height):'尺寸未知';
+          var caps=(d.caps||[]).indexOf('h264')>=0?' · H.264':((d.caps||[]).indexOf('snapshot')>=0?' · 快照':'');
+          return '<button type="button" class="dcard'+(d.online?'':' off')+'" data-dev="'+esc(d.id)+'">'
+            +'<span class="dico">'+DEV_ICONS[k]+'</span>'
+            +'<span class="dtop"><span class="dname">'+esc(d.name||d.id)+'</span>'
+            +'<span class="spill'+(d.online?' live':'')+'">'+(d.online?'在线':'离线')+'</span></span>'
+            +'<span class="dmeta">'+kn+' · '+esc(d.id)+' · '+sz+caps+'</span></button>';
+        }).join('');
+      }).catch(function(){});
+  }
+  $('myDevGrid').addEventListener('click',function(ev){
+    var b=ev.target.closest && ev.target.closest('[data-dev]');
+    if(b) location.href='/console?device='+encodeURIComponent(b.getAttribute('data-dev'));
+  });
+  $('myRefresh').onclick=function(){ loadMyDevices(); showToast('已刷新设备列表'); };
+  $('myLogout').onclick=function(){
+    fetch('/api/logout',{method:'POST',credentials:'same-origin'}).then(function(){
+      loggedIn=false; username='';
+      try{ sessionStorage.removeItem('padrelay_s'); }catch(e){}
+      refreshNav(); loadMyDevices(); showToast('已退出登录');
+    });
+  };
+  $('btnPwEye').onclick=function(){
+    var inp=$('fPass'), show=inp.type==='password';
+    inp.type=show?'text':'password';
+    $('btnPwEye').setAttribute('aria-label', show?'隐藏密码':'显示密码');
+    $('btnPwEye').title=show?'隐藏密码':'显示密码';
+  };
+
+  $('navLogin').onclick=function(){ openModal('login'); };
+  $('navConsole').onclick=function(){
+    if(loggedIn){ location.href='/console'; } else { openModal('login'); }
+  };
+  $('heroConsole').onclick=function(){ if(loggedIn){location.href='/console';} else {openModal('login');} };
+  $('dlConsole').onclick=function(){ if(loggedIn){location.href='/console';} else {openModal('login');} };
+  $('tabLogin').onclick=function(){ mode='login'; applyMode(); };
+  $('tabReg').onclick=function(){ mode='register'; applyMode(); };
+  $('mClose').onclick=closeModal;
+  $('authForm').addEventListener('submit',function(e){ e.preventDefault(); submit(); });
+  $('modal').addEventListener('click',function(e){ if(e.target===$('modal')) closeModal(); });
+  document.addEventListener('keydown',function(e){ if(e.key==='Escape') closeModal(); });
+
+  // 登录态探测：cookie 有效就直接把 CTA 指向控制台
+  fetch('/api/me',{credentials:'same-origin'}).then(function(r){
+    if(!r.ok) throw 0;
+    return r.json();
+  }).then(function(j){
+    if(j&&j.username){ loggedIn=true; username=j.username; refreshNav(); loadMyDevices(); }
+  }).catch(function(){});
+
+  // 安装包信息
+  fetch('/api/app').then(function(r){ if(!r.ok) throw 0; return r.json(); }).then(function(j){
+    if(!j||!j.version) return;
+    $('dlVer').textContent='v'+j.version;
+    $('iVer').textContent='v'+j.version;
+    $('iSize').textContent=fmtSize(j.size);
+    $('iDate').textContent=j.updated||'—';
+    if(j.sha256) $('iSha').textContent=j.sha256;
+  }).catch(function(){});
+
+  if(qs.get('login')==='1'){ setTimeout(function(){ openModal('login'); },120); }
+  refreshNav();
+})();
+</script>
+</body>
+</html>

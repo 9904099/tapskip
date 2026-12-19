@@ -1,5 +1,5 @@
 name: Setup TapSkip toolchain
-description: Go, Node, Chromium (Playwright), X11 test tools and go-winres. Expects tapskip/ and padrelay/ checkouts.
+description: Go, Node, Chromium (Playwright), X11 test tools and go-winres.
 
 runs:
   using: composite
@@ -7,7 +7,7 @@ runs:
     - uses: actions/setup-go@v5
       with:
         go-version: '1.24.x'
-        cache-dependency-path: tapskip/go.sum
+        cache-dependency-path: go.sum
     - uses: actions/setup-node@v4
       with:
         node-version: '24'
@@ -18,7 +18,6 @@ runs:
         sudo apt-get install -y -qq xvfb xdotool x11-utils zip >/dev/null
     - name: Dependencies
       shell: bash
-      working-directory: tapskip
       run: |
         make deps
         go install github.com/tc-hib/go-winres@v0.3.3

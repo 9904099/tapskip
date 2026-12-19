@@ -5,7 +5,7 @@
   "type": "module",
   "scripts": {
     "test": "node desktop-ui.mjs",
-    "compat": "node compat-padrelay.mjs && node console-playback.mjs",
+    "compat": "node compat-padrelay.mjs && node console-playback.mjs && node console-interactions.mjs",
     "measure": "node measure-host.mjs"
   },
   "devDependencies": {

@@ -61,7 +61,18 @@ try {
             if (window.__startFailure) throw new Error(window.__startFailure)
             return {
               id: 'pc-self', name: '测试PC', width: req.width, height: req.height, h264: req.h264,
-              confirm: req.confirm, monitor: 'DISPLAY1 1280×720 @ (0,0)，主屏', monitorExact: true,
+              confirm: req.confirm, monitorExact: true, windowMode: !!req.window,
+              monitor: req.window ? '窗口 「记事本」（notepad.exe）' : 'DISPLAY1 1280×720 @ (0,0)，主屏',
+            }
+          },
+          MatchSharedWindow: async (label, width, height) => {
+            window.__calls.push(['match-window', label, width, height])
+            return {
+              exact: false, window: {},
+              candidates: [
+                { handle: 4097, title: '文档 - Word', process: 'WINWORD.EXE', rect: { left: 0, top: 0, width: 1280, height: 720 } },
+                { handle: 8194, title: '记事本', process: 'notepad.exe', rect: { left: 40, top: 40, width: 1280, height: 720 } },
+              ],
             }
           },
           PadRelayHostAllow: async (allow) => {
@@ -102,15 +113,16 @@ try {
   await page.click('#login-button')
   await page.locator('#devices-view:not([hidden])').waitFor()
   assert.equal(await page.locator('.device').count(), 4)
-  const controlButtons = page.locator('.device button')
-  assert.equal(await controlButtons.nth(0).isDisabled(), false)
-  assert.equal(await controlButtons.nth(1).isDisabled(), true)
+  const orderedIds = await page.locator('.device').evaluateAll((els) => els.map((e) => e.dataset.device))
+  assert.deepEqual(orderedIds, ['phone-01', 'pc-01', 'phone-02', 'pc-self'], 'online first, offline next, local last')
+  assert.equal(await page.locator('.device[data-device="phone-01"] button').isDisabled(), false)
+  assert.equal(await page.locator('.device[data-device="phone-02"] button').isDisabled(), true)
   // This PC itself is marked and cannot be opened (no nested picture).
   assert.equal(await page.locator('.device.local').count(), 1)
-  assert.equal(await controlButtons.nth(3).isDisabled(), true)
+  assert.equal(await page.locator('.device[data-device="pc-self"] button').isDisabled(), true)
   assert.match(await page.textContent('.device.local .status'), /本机/)
   assert.match(await page.textContent('#who'), /alice/)
-  await controlButtons.nth(0).click()
+  await page.locator('.device[data-device="phone-01"] button').click()
   await page.locator('#console-view:not([hidden])').waitFor()
   await page.waitForFunction(() => document.querySelector('#console').src.includes('device=phone-01'))
   await page.waitForTimeout(150)
@@ -120,7 +132,7 @@ try {
   assert.equal(await page.getAttribute('#console', 'src'), 'about:blank')
   await page.click('#refresh')
   await page.waitForTimeout(80)
-  await controlButtons.nth(2).click()
+  await page.locator('.device[data-device="pc-01"] button').click()
   await page.locator('#console-view:not([hidden])').waitFor()
   await page.waitForFunction(() => document.querySelector('#console').src.includes('device=pc-01'))
   assert((await page.getAttribute('#console', 'src')).includes('mode=snap'))
@@ -140,6 +152,9 @@ try {
       context.fillRect((x += 16) % 1280, 200, 120, 120)
     }, 33)
     const stream = canvas.captureStream(30)
+    const track = stream.getVideoTracks()[0]
+    const settings = track.getSettings.bind(track)
+    track.getSettings = () => ({ ...settings(), displaySurface: window.__surface || 'monitor' })
     if (!navigator.mediaDevices) {
       Object.defineProperty(navigator, 'mediaDevices', { configurable: true, value: {} })
     }
@@ -164,7 +179,8 @@ try {
   assert(hostOn.badge.includes('被控中'))
   assert.equal(hostOn.label, '停止被控')
   assert.equal(hostOn.mode, 'h264')
-  assert.match(await page.textContent('#host-help'), /DISPLAY1.*每次连入都需本机确认/)
+  assert.match(await page.textContent('#host-help'), /每次连入都需本机确认/)
+  assert.match(await page.textContent('#fact-scope'), /DISPLAY1/)
   assert.equal(await page.isDisabled('#host-confirm'), true, 'setting locked while hosting')
   assert.equal(await page.evaluate(() => window.__video.length), 0, 'no video before a viewer attaches')
 
@@ -274,6 +290,59 @@ try {
   assert.equal(hostOff.badge, '控制端')
   assert.equal(hostOff.label, '允许被控')
   await page.evaluate(() => window.clearInterval(window.__paint))
+  // Single-window mode: picking a window in the system dialog, then confirming
+  // it in TapSkip's picker when the match is ambiguous.
+  await page.click('#share-window')
+  assert.match(await page.textContent('#share-help'), /单个程序窗口|那个程序窗口/)
+  await page.evaluate(() => { window.clearInterval(window.__paint); window.__surface = 'window' })
+  await page.evaluate(fakeScreen)
+  await page.click('#host-toggle')
+  await page.locator('#window-picker:not([hidden])').waitFor()
+  assert.equal(await page.locator('#window-list li').count(), 2)
+  assert.equal(await page.isDisabled('#picker-ok'), true)
+  await page.locator('#window-list li').nth(1).click()
+  await page.click('#picker-ok')
+  await page.waitForFunction(() => document.querySelector('#host-toggle').textContent === '停止被控')
+  const windowStart = await page.evaluate(() => window.__calls.filter((c) => c[0] === 'host-start').at(-1)[1])
+  assert.equal(windowStart.window, 8194, 'request carries the chosen window handle')
+  const matchCall = await page.evaluate(() => window.__calls.filter((c) => c[0] === 'match-window').at(-1))
+  assert.deepEqual(matchCall.slice(2), [1280, 720])
+  assert.match(await page.textContent('#fact-scope'), /记事本/)
+  assert.equal(await page.isDisabled('#share-screen'), true, 'scope locked while hosting')
+  await page.click('#host-toggle')
+  await page.waitForFunction(() => document.querySelector('#host-toggle').textContent === '允许被控')
+
+  // Cancelling the window picker aborts without registering.
+  const startsBefore = await page.evaluate(() => window.__calls.filter((c) => c[0] === 'host-start').length)
+  await page.evaluate(() => window.clearInterval(window.__paint))
+  await page.evaluate(fakeScreen)
+  await page.click('#host-toggle')
+  await page.locator('#window-picker:not([hidden])').waitFor()
+  await page.click('#picker-cancel')
+  await page.waitForFunction(() => /已取消/.test(document.querySelector('#message').textContent))
+  assert.equal(await page.evaluate(() => window.__calls.filter((c) => c[0] === 'host-start').length), startsBefore)
+  assert.equal(await page.textContent('#host-toggle'), '允许被控')
+
+  // A browser tab cannot be mapped to the desktop.
+  await page.evaluate(() => { window.clearInterval(window.__paint); window.__surface = 'browser' })
+  await page.evaluate(fakeScreen)
+  await page.click('#host-toggle')
+  await page.waitForFunction(() => /标签页/.test(document.querySelector('#message').textContent))
+  assert.equal(await page.textContent('#host-toggle'), '允许被控')
+  await page.evaluate(() => { window.clearInterval(window.__paint); window.__surface = 'monitor' })
+  await page.click('#share-screen')
+
+  // Search and online filter.
+  await page.fill('#search', 'pc-01')
+  assert.equal(await page.locator('.device').count(), 1)
+  await page.fill('#search', '')
+  await page.click('#filter-online')
+  assert.equal(await page.locator('.device.offline').count(), 0, 'offline devices hidden')
+  await page.click('#filter-all')
+  assert.equal(await page.locator('.device').count(), 4)
+  assert.equal(await page.getAttribute('.device[data-device="pc-01"]', 'data-kind'), 'pc')
+  assert.equal(await page.getAttribute('.device[data-device="phone-01"]', 'data-kind'), 'phone')
+
   const calls = await page.evaluate(() => window.__calls)
   assert(calls.some((call) => call[0] === 'login' && call[1] === 'https://relay.example.test' &&
     call[2] === 'alice' && call[3] === 'secret'))
@@ -293,7 +362,7 @@ try {
   assert.equal(await page.inputValue('#username'), 'alice')
   assert.deepEqual(errors, [])
   console.log(
-    'PASS desktop UI: login, devices (本机 marked), console, H.264 host with per-session confirm (placeholder/allow/deny), keyframe/quality/snapshot/stop, reconnect + give-up, JPEG unattended fallback, logout (stubbed bindings)',
+    'PASS desktop UI: login, devices (本机 marked), console, H.264 host with per-session confirm (placeholder/allow/deny), keyframe/quality/snapshot/stop, reconnect + give-up, JPEG unattended fallback, single-window mode (picker/cancel/tab rejected), search/filter, logout (stubbed bindings)',
   )
 } finally {
   await browser.close()

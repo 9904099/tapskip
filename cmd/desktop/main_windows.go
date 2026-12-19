@@ -52,6 +52,16 @@ type HostStartRequest struct {
 	CaptureWidth  int  `json:"captureWidth"`
 	CaptureHeight int  `json:"captureHeight"`
 	Confirm       bool `json:"confirm"`
+	// Window is the native handle of the shared application window
+	// (0 = whole screen). Input is then confined to that window.
+	Window uint64 `json:"window"`
+}
+
+// WindowMatch tells the window which application window it just captured.
+type WindowMatch struct {
+	Window     native.WindowInfo   `json:"window"`
+	Exact      bool                `json:"exact"`
+	Candidates []native.WindowInfo `json:"candidates"`
 }
 
 // PadRelayHostView is the device identity returned when this PC is published.
@@ -64,6 +74,7 @@ type PadRelayHostView struct {
 	Confirm      bool   `json:"confirm"`
 	Monitor      string `json:"monitor"`
 	MonitorExact bool   `json:"monitorExact"`
+	WindowMode   bool   `json:"windowMode"`
 }
 
 func (d *Desktop) startup(ctx context.Context) {
@@ -103,6 +114,7 @@ func (d *Desktop) shutdown(context.Context) {
 
 func (d *Desktop) stopHostLocked() {
 	native.SetPointerArea(native.Rect{})
+	native.SetWindowTarget(nil)
 	if d.host != nil {
 		if err := d.host.Stop(); err != nil {
 			log.Print(err)
@@ -188,7 +200,18 @@ func (d *Desktop) PadRelayHostStart(req HostStartRequest) (PadRelayHostView, err
 	}
 	d.stopHostLocked()
 	view := PadRelayHostView{Width: req.Width, Height: req.Height, H264: req.H264, Confirm: req.Confirm}
-	view.Monitor, view.MonitorExact = selectMonitor(req.CaptureWidth, req.CaptureHeight)
+	if req.Window != 0 {
+		target, err := native.NewWindowTarget(req.Window)
+		if err != nil {
+			return PadRelayHostView{}, err
+		}
+		native.SetPointerArea(native.Rect{})
+		native.SetWindowTarget(target)
+		view.WindowMode, view.MonitorExact = true, true
+		view.Monitor = "窗口 " + windowLabel(req.Window)
+	} else {
+		view.Monitor, view.MonitorExact = selectMonitor(req.CaptureWidth, req.CaptureHeight)
+	}
 	view.ID, view.Name = desktopHostIdentity()
 	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 	defer cancel()
@@ -201,6 +224,7 @@ func (d *Desktop) PadRelayHostStart(req HostStartRequest) (PadRelayHostView, err
 	})
 	if err != nil {
 		native.SetPointerArea(native.Rect{})
+		native.SetWindowTarget(nil)
 		return PadRelayHostView{}, err
 	}
 	d.host = host
@@ -243,6 +267,36 @@ func selectMonitor(width, height int) (string, bool) {
 	}
 	native.SetPointerArea(m.Rect)
 	return m.String(), unique
+}
+
+// windowLabel names a window by title and process for the host status line.
+func windowLabel(handle uint64) string {
+	windows, _ := native.ListWindows()
+	for _, w := range windows {
+		if w.Handle == handle {
+			if w.Process != "" {
+				return "「" + w.Title + "」（" + w.Process + "）"
+			}
+			return "「" + w.Title + "」"
+		}
+	}
+	return "（已选择）"
+}
+
+// HostWindows lists application windows that can be shared.
+func (d *Desktop) HostWindows() ([]native.WindowInfo, error) {
+	return native.ListWindows()
+}
+
+// MatchSharedWindow identifies the window picked in the system share dialog
+// from the capture track label and size (see native.MatchWindow).
+func (d *Desktop) MatchSharedWindow(label string, width, height int) (WindowMatch, error) {
+	windows, err := native.ListWindows()
+	if err != nil {
+		return WindowMatch{}, err
+	}
+	w, exact, candidates := native.MatchWindow(windows, label, width, height)
+	return WindowMatch{Window: w, Exact: exact, Candidates: candidates}, nil
 }
 
 // PadRelayHostAllow records the local decision for the current session.

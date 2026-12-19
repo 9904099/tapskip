@@ -163,23 +163,35 @@ func xKey(key string) string {
 	switch key {
 	case "tab", "enter", "space", "backspace", "delete", "home", "end", "pageup", "pagedown":
 		return key
-	case "escape":
+	case "key_home":
+		return "home"
+	case "insert":
+		return "Insert"
+	case "capslock":
+		return "Caps_Lock"
+	case "printscreen", "prtsc":
+		return "Print"
+	case "contextmenu", "apps":
+		return "Menu"
+	case "escape", "esc":
 		return "Escape"
-	case "arrowleft":
+	case "arrowleft", "left":
 		return "Left"
-	case "arrowright":
+	case "arrowright", "right":
 		return "Right"
-	case "arrowup":
+	case "arrowup", "up":
 		return "Up"
-	case "arrowdown":
+	case "arrowdown", "down":
 		return "Down"
 	case "control", "ctrl":
 		return "ctrl"
-	case "shift", "alt", "meta", "win", "super":
-		if key == "win" || key == "super" {
+	case "shift", "alt", "meta", "win", "super", "os":
+		if key == "win" || key == "super" || key == "os" {
 			return "super"
 		}
 		return key
+	case "f1", "f2", "f3", "f4", "f5", "f6", "f7", "f8", "f9", "f10", "f11", "f12":
+		return strings.ToUpper(key)
 	}
 	if len([]rune(key)) == 1 {
 		return key

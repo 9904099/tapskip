@@ -4,74 +4,147 @@
   <meta charset="utf-8">
   <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; base-uri 'none'; form-action 'none'; frame-src http: https:; img-src 'self' data:; media-src 'self' blob: mediastream:">
   <meta name="viewport" content="width=device-width,initial-scale=1">
+  <meta name="color-scheme" content="light dark">
   <title>TapSkip</title>
   <link rel="stylesheet" href="launcher.css">
   <script defer src="launcher.js"></script>
 </head>
 <body>
   <header class="bar">
-    <div class="brand"><span class="mark" aria-hidden="true">⇄</span><span>TapSkip</span><small id="version">PC 客户端</small></div>
+    <div class="brand">
+      <span class="mark" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M4 8h13m0 0-4-4m4 4-4 4M20 16H7m0 0 4-4m-4 4 4 4"/></svg></span>
+      <span class="name">TapSkip</span>
+      <small id="version">PC 客户端</small>
+    </div>
     <div class="bar-right">
-      <span id="who"></span>
       <span class="badge" id="mode-badge">控制端</span>
-      <button id="back" class="secondary" type="button" hidden>返回设备列表</button>
-      <button id="logout" class="secondary" type="button" hidden>退出登录</button>
+      <span id="who" class="who"></span>
+      <button id="logout" class="ghost" type="button" hidden>退出登录</button>
     </div>
   </header>
 
   <main id="login-view" class="view login">
-    <div class="card">
-      <h1>登录中继服务器</h1>
-      <p class="hint">使用现有 PadRelay 1.x 中继账号登录。PC 客户端默认作为控制端；同账号的 Android 设备会显示在设备列表里。</p>
-      <form id="login-form" autocomplete="off">
+    <section class="login-card">
+      <div class="login-hero" aria-hidden="true">
+        <div class="hero-mark"><svg viewBox="0 0 24 24"><path d="M4 8h13m0 0-4-4m4 4-4 4M20 16H7m0 0 4-4m-4 4 4 4"/></svg></div>
+        <h2>轻点一下，跨屏操作</h2>
+        <p>手机、平板和电脑互相控制。登录同一个 PadRelay 账号，设备自动出现在列表里。</p>
+        <ul>
+          <li>控制同账号的 Android 和电脑</li>
+          <li>允许被控：H.264 实时画面</li>
+          <li>每次连入都由你确认</li>
+        </ul>
+      </div>
+      <form id="login-form" class="login-form" autocomplete="off">
+        <h1>登录中继服务器</h1>
+        <p class="hint">使用 PadRelay 1.x 中继账号。服务器地址只填根地址，例如 <code>https://relay.example.com</code>。</p>
         <label>中继服务器
-          <input id="server" type="url" placeholder="https://relay.example.test" required maxlength="300" spellcheck="false">
+          <input id="server" type="url" placeholder="https://relay.example.com" required maxlength="300" spellcheck="false">
         </label>
         <label>账号
           <input id="username" required maxlength="64" autocomplete="username" spellcheck="false">
         </label>
         <label>密码
-          <input id="password" type="password" required maxlength="200" autocomplete="current-password">
+          <span class="password">
+            <input id="password" type="password" required maxlength="200" autocomplete="current-password">
+            <button id="password-toggle" class="icon-button" type="button" aria-label="显示密码" title="显示密码"><svg viewBox="0 0 24 24"><path d="M2 12s3.6-7 10-7 10 7 10 7-3.6 7-10 7S2 12 2 12z"/><circle cx="12" cy="12" r="3"/></svg></button>
+          </span>
         </label>
-        <button id="login-button" type="submit">登录</button>
+        <button id="login-button" class="primary block" type="submit"><span class="spinner" aria-hidden="true"></span><span class="label">登录</span></button>
+        <p class="foot">会话只保存在本机客户端进程中，密码不会被保存。</p>
       </form>
-      <output id="message" aria-live="polite"></output>
-      <p class="foot">通过 PadRelay 1.x 兼容控制台操作同账号设备；本机可在设备页开启「允许被控」，以 H.264 实时画面接受控制。</p>
-    </div>
+    </section>
   </main>
 
-  <main id="devices-view" class="view" hidden>
-    <div class="heading">
-      <div>
-        <h1>我的设备</h1>
-        <p class="hint">当前身份：控制端（默认）。选择在线设备打开兼容控制台；退出客户端后会话结束。</p>
+  <main id="devices-view" class="view devices-view" hidden>
+    <section class="devices-main">
+      <div class="heading">
+        <div>
+          <h1>我的设备</h1>
+          <p class="hint" id="devices-summary">同账号的在线设备会显示在这里。</p>
+        </div>
+        <div class="tools">
+          <label class="search"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg><input id="search" type="search" placeholder="搜索名称或 ID" aria-label="搜索设备"></label>
+          <div class="segmented" role="group" aria-label="筛选">
+            <button id="filter-all" type="button" class="on" aria-pressed="true">全部</button>
+            <button id="filter-online" type="button" aria-pressed="false">在线</button>
+          </div>
+          <button id="refresh" class="ghost icon-text" type="button" title="刷新设备列表"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 11a8 8 0 1 0-2.3 5.7M20 4v7h-7"/></svg><span>刷新</span></button>
+        </div>
       </div>
-      <button id="refresh" class="secondary" type="button">刷新</button>
-    </div>
-    <section class="host-setting">
-      <div>
-        <h2>被控设置</h2>
-        <p id="host-help">默认关闭。开启后，这台 Windows 电脑会以被控端身份上线，同账号设备可以在自己的设备列表中选择它。</p>
-        <label class="check"><input id="host-confirm" type="checkbox" checked> 每次有设备连入时都需要本机确认（推荐；取消勾选即为无人值守，连入后直接可操作）</label>
+      <div id="devices" class="devices"></div>
+      <div id="empty" class="empty" hidden>
+        <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="7" y="2.5" width="10" height="19" rx="2.5"/><path d="M11 18.5h2"/></svg>
+        <p id="empty-text">还没有其他在线设备。在手机上安装 PadRelay 并用同一账号登录，或在另一台电脑上开启「允许被控」。</p>
       </div>
-      <button id="host-toggle" class="secondary" type="button">允许被控</button>
     </section>
-    <div id="devices" class="devices"></div>
-    <p id="empty" class="empty" hidden>当前账号没有在线设备。请在 Android 设备上登录同一账号并保持 PadRelay 在线。</p>
+
+    <aside class="host-setting" aria-labelledby="host-title">
+      <div class="host-head">
+        <span class="host-icon" id="host-icon" aria-hidden="true"><svg viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="12" rx="2"/><path d="M8 20h8M12 16v4"/></svg></span>
+        <div>
+          <h2 id="host-title">允许控制本机</h2>
+          <p id="host-state" class="host-state">未开启</p>
+        </div>
+      </div>
+      <p id="host-help">默认关闭。开启后，这台 Windows 电脑会以被控端身份上线，同账号设备可以在自己的设备列表中选择它。</p>
+      <div class="field">
+        <span class="field-label">共享范围</span>
+        <div class="segmented wide" role="group" aria-label="共享范围">
+          <button id="share-screen" type="button" class="on" aria-pressed="true"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4" width="18" height="12" rx="2"/><path d="M8 20h8M12 16v4"/></svg>整个屏幕</button>
+          <button id="share-window" type="button" aria-pressed="false"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="5" width="18" height="14" rx="2"/><path d="M3 9h18"/></svg>单个窗口</button>
+        </div>
+        <p class="field-help" id="share-help">对方可以操作你选择的那块显示器。</p>
+      </div>
+      <label class="switch">
+        <input id="host-confirm" type="checkbox" checked>
+        <span class="track" aria-hidden="true"></span>
+        <span class="switch-text">每次连入都需本机确认<small>推荐开启。关闭后为无人值守：连入后直接可以操作。</small></span>
+      </label>
+      <dl class="host-facts" id="host-facts" hidden>
+        <div><dt>设备</dt><dd id="fact-device"></dd></div>
+        <div><dt>画面</dt><dd id="fact-video"></dd></div>
+        <div><dt>范围</dt><dd id="fact-scope"></dd></div>
+      </dl>
+      <button id="host-toggle" class="primary block" type="button">允许被控</button>
+    </aside>
   </main>
 
   <section id="console-view" class="view console" hidden>
-    <div class="console-head"><span id="console-title"></span></div>
+    <div class="console-head">
+      <button id="back" class="ghost icon-text" type="button" hidden><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M15 18l-6-6 6-6"/></svg><span>设备列表</span></button>
+      <span class="console-device"><span id="console-icon" class="console-icon" aria-hidden="true"></span><span id="console-title"></span></span>
+      <span class="spacer"></span>
+      <button id="console-reload" class="ghost icon-only" type="button" aria-label="重新连接" title="重新连接"><svg viewBox="0 0 24 24"><path d="M20 11a8 8 0 1 0-2.3 5.7M20 4v7h-7"/></svg></button>
+      <button id="console-full" class="ghost icon-only" type="button" aria-label="全屏" title="全屏"><svg viewBox="0 0 24 24"><path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5"/></svg></button>
+    </div>
     <iframe id="console" title="设备控制台" allow="fullscreen; clipboard-read; clipboard-write"></iframe>
   </section>
-  <div id="confirm" class="overlay" role="alertdialog" aria-modal="true" aria-labelledby="confirm-title" hidden>
+
+  <output id="message" class="toast" role="status" aria-live="polite"></output>
+
+  <div id="confirm" class="overlay" role="alertdialog" aria-modal="true" aria-labelledby="confirm-title" aria-describedby="confirm-body" hidden>
     <div class="dialog">
+      <span class="dialog-icon warn" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M12 3 3 7v5c0 5 3.8 8.5 9 9.5 5.2-1 9-4.5 9-9.5V7z"/><path d="M12 8v5M12 16.5v.01"/></svg></span>
       <h2 id="confirm-title">有设备请求控制本机</h2>
-      <p>同账号的一台设备正在连接这台电脑，允许后对方可以看到你共享的屏幕，并操作鼠标和键盘。不认识这次请求就请拒绝。</p>
-      <p class="countdown"><span id="confirm-seconds">30</span> 秒后自动拒绝</p>
+      <p id="confirm-body">同账号的一台设备正在连接这台电脑。允许后，对方可以看到你共享的<span id="confirm-scope">屏幕</span>，并操作鼠标和键盘。如果不认识这次请求，请拒绝。</p>
+      <div class="countdown"><span class="ring" aria-hidden="true"><span id="confirm-bar"></span></span><span><span id="confirm-seconds">30</span> 秒后自动拒绝</span></div>
       <div class="actions">
-        <button id="confirm-deny" class="secondary" type="button">拒绝</button>
-        <button id="confirm-allow" type="button">允许查看和控制</button>
+        <button id="confirm-deny" class="ghost" type="button">拒绝</button>
+        <button id="confirm-allow" class="danger" type="button">允许查看和控制</button>
+      </div>
+    </div>
+  </div>
+
+  <div id="window-picker" class="overlay" role="dialog" aria-modal="true" aria-labelledby="picker-title" hidden>
+    <div class="dialog wide">
+      <span class="dialog-icon" aria-hidden="true"><svg viewBox="0 0 24 24"><rect x="3" y="5" width="18" height="14" rx="2"/><path d="M3 9h18"/></svg></span>
+      <h2 id="picker-title">确认要共享的窗口</h2>
+      <p>无法自动确定你刚才选择的是哪个窗口。请再选一次，远程操作只会作用在这个窗口里。</p>
+      <ul id="window-list" class="window-list" role="listbox" aria-label="窗口列表"></ul>
+      <div class="actions">
+        <button id="picker-cancel" class="ghost" type="button">取消</button>
+        <button id="picker-ok" class="primary" type="button" disabled>共享这个窗口</button>
       </div>
     </div>
   </div>

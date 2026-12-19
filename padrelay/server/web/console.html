@@ -1,0 +1,2627 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no,viewport-fit=cover">
+<title>控制台 · PadRelay</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Cdefs%3E%3ClinearGradient id='g' x1='0' y1='0' x2='0' y2='1'%3E%3Cstop offset='0' stop-color='%237EB2FF'/%3E%3Cstop offset='1' stop-color='%232553C4'/%3E%3C/linearGradient%3E%3C/defs%3E%3Crect width='32' height='32' rx='7' fill='url(%23g)'/%3E%3Crect x='10' y='5.6' width='12' height='20.8' rx='2.8' fill='%23fff'/%3E%3Crect x='11.5' y='7.2' width='9' height='15.6' rx='1.5' fill='%230D1524'/%3E%3Ccircle cx='16' cy='15' r='3' fill='none' stroke='%23ffffff' stroke-opacity='.32' stroke-width='.8'/%3E%3Ccircle cx='16' cy='15' r='1.9' fill='%234C8DFF'/%3E%3Crect x='14.3' y='24' width='3.4' height='1' rx='.5' fill='%23C2CFE2'/%3E%3C/svg%3E">
+<link rel="apple-touch-icon" href="/apple-touch-icon.png">
+<script>
+// 先判设备类型再渲染，避免手机先闪一下桌面布局（PC 不加任何类，布局完全不变）
+(function(){
+  var ua = navigator.userAgent || '';
+  var isMobile = /Android|iPhone|iPod|iPad|HarmonyOS|Mobile|Windows Phone|BlackBerry/i.test(ua)
+    || (window.matchMedia && window.matchMedia('(pointer:coarse)').matches
+        && Math.min(screen.width, screen.height) < 900);
+  function apply(){
+    var d = document.documentElement;
+    if(isMobile) d.classList.add('mobile'); else d.classList.remove('mobile');
+    if(isMobile && window.innerWidth > window.innerHeight) d.classList.add('landscape');
+    else d.classList.remove('landscape');
+  }
+  apply();
+  window.addEventListener('resize', apply);
+  window.addEventListener('orientationchange', function(){ setTimeout(apply, 120); });
+})();
+</script>
+<style>
+:root{--bg0:#0b0f14;--bg1:#141b24;--bg2:#1b2430;--bg3:#232f3e;--line:#263241;--tx:#e8eef6;--tx2:#a3b3c5;--tx3:#6c7e92;--acc:#4c8dff;--ok:#3fbf7f;--warn:#e0a95c;--bad:#f26b6b}
+*{box-sizing:border-box}html,body{height:100%;margin:0}
+body{background:var(--bg0);color:var(--tx);font:14px/1.6 -apple-system,BlinkMacSystemFont,"Segoe UI","PingFang SC","Microsoft YaHei",sans-serif;overflow:hidden}
+button,input{font:inherit;color:inherit}
+.top{height:56px;display:flex;align-items:center;gap:14px;padding:0 20px;background:var(--bg1);border-bottom:1px solid var(--line)}
+.brand{font-size:15px;font-weight:500;letter-spacing:.3px;cursor:pointer}
+.brand small{color:var(--tx3);font-weight:400;margin-left:8px;font-size:12px}
+.spacer{flex:1}
+.pill{font-size:12px;padding:4px 10px;border-radius:999px;background:var(--bg2);border:1px solid var(--line);color:var(--tx2)}
+.pill.on{color:var(--ok);border-color:#28503c;background:#12281e}
+.pill.off{color:var(--bad);border-color:#553030;background:#2a1717}
+.btn{background:var(--bg2);border:1px solid var(--line);border-radius:8px;padding:7px 13px;cursor:pointer;transition:.15s}
+.btn:hover{background:var(--bg3);border-color:#3b4c60}
+.btn.pri{background:var(--acc);border-color:var(--acc);color:#fff}
+.btn.pri:hover{filter:brightness(1.1)}
+.wrap{display:flex;height:calc(100% - 56px)}
+.side{width:270px;flex:none;background:var(--bg1);border-right:1px solid var(--line);display:flex;flex-direction:column}
+.side h2{font-size:12px;font-weight:500;color:var(--tx3);letter-spacing:1px;margin:18px 18px 10px}
+.sidehead{display:flex;align-items:center;justify-content:space-between;padding-right:10px}
+.sidehead h2{flex:1;min-width:0}
+.devices{flex:1;overflow:auto;padding:0 12px 16px}
+.dev{background:var(--bg2);border:1px solid var(--line);border-radius:10px;padding:12px 13px;margin-bottom:9px;cursor:pointer;transition:.15s}
+.dev:hover{background:var(--bg3)}
+.dev.active{border-color:var(--acc);box-shadow:inset 3px 0 0 var(--acc)}
+.dev .nm{font-weight:500;display:flex;align-items:center;gap:8px}
+.dot{width:7px;height:7px;border-radius:50%;background:var(--tx3);flex:none}
+.dot.live{background:var(--ok);box-shadow:0 0 0 3px rgba(63,191,127,.13)}
+.dev .meta{font-size:12px;color:var(--tx3);margin-top:4px}
+.main{flex:1;min-width:0;display:flex;flex-direction:column;background:var(--bg0)}
+.toolbar{height:48px;display:flex;align-items:center;gap:8px;padding:0 16px;background:var(--bg1);border-bottom:1px solid var(--line);flex-wrap:wrap}
+.toolbar .lbl{font-size:12px;color:var(--tx3);margin-right:4px}
+.stage{flex:1;position:relative;display:flex;align-items:center;justify-content:center;background:#070a0e;overflow:hidden}
+video,#snapImg{max-width:100%;max-height:100%;background:#000;touch-action:none;display:none}
+.stage.playing video{display:block}
+#snapImg{object-fit:contain}
+.stage.snap video{display:none}
+.stage.snap.playing #snapImg{display:block}
+.stage.root-preview.playing video{position:absolute;inset:0;margin:auto}
+.stage.root-preview.playing #snapImg{display:block;position:relative;z-index:1}
+.placeholder{position:absolute;text-align:center;color:var(--tx3);font-size:13px;pointer-events:none}
+/* 连上了但一直没画面：给出原因和重试入口，别只留一块黑 */
+.stall{position:absolute;inset:0;z-index:7;display:none;flex-direction:column;align-items:center;
+  justify-content:center;gap:8px;text-align:center;color:var(--tx3);font-size:12.5px;
+  background:rgba(7,10,14,.88);cursor:pointer;padding:24px}
+.stall b{display:block;color:var(--tx2);font-size:14px;font-weight:500;margin-bottom:2px}
+.stall.on{display:flex}
+.stall .diag{display:block;margin-top:10px;font-size:11px;color:#5c6f85;font-family:ui-monospace,Menlo,Consolas,monospace}
+.toast{position:fixed;left:50%;bottom:96px;transform:translateX(-50%);z-index:40;display:none;
+  max-width:88vw;padding:9px 14px;border-radius:10px;font-size:12.5px;line-height:1.5;text-align:center;
+  background:rgba(28,36,48,.96);border:1px solid var(--line);color:var(--tx);box-shadow:0 8px 28px rgba(0,0,0,.5)}
+.toast.on{display:block}
+.hint{position:absolute;top:10px;left:12px;font-size:11px;color:var(--tx3);background:rgba(10,14,20,.72);padding:3px 8px;border-radius:6px;pointer-events:none}
+.placeholder b{display:block;color:var(--tx2);font-size:15px;font-weight:500;margin-bottom:6px}
+.status{height:30px;display:flex;align-items:center;gap:18px;padding:0 16px;background:var(--bg1);border-top:1px solid var(--line);font-size:12px;color:var(--tx3)}
+.dev .badge{font-size:10px;padding:1px 6px;border-radius:5px;background:var(--bg3);color:var(--tx3);margin-left:auto}
+.empty{padding:22px 12px;text-align:center;color:var(--tx3);font-size:12px;line-height:1.8}
+
+/* ===== 设备墙 =====
+   没选中设备时，主区用缩略图卡片铺满：一眼看清每台机器现在在显示什么，
+   点卡片直接进控制。缩略图走 /api/snapshot?r=1，服务端按需让设备拍一张，
+   只有列表可见时才轮询，进画面后立刻停掉，不给设备增加常驻开销。 */
+.wall{position:absolute;inset:0;display:none;overflow-y:auto;overflow-x:hidden;
+  padding:16px;background:var(--bg0);-webkit-overflow-scrolling:touch}
+.wall.on{display:grid;grid-template-columns:repeat(auto-fill,minmax(176px,1fr));
+  gap:14px;align-content:start;justify-items:center}
+.wall .empty{grid-column:1/-1;padding-top:16vh}
+.wcard{position:relative;width:100%;max-width:250px;aspect-ratio:9/19;border-radius:12px;
+  overflow:hidden;background:var(--bg2);border:1px solid var(--line);cursor:pointer;
+  transition:transform .15s,border-color .15s,box-shadow .15s;contain:paint}
+.wcard:hover{transform:translateY(-2px);border-color:#3b4c60;box-shadow:0 12px 26px rgba(0,0,0,.5)}
+.wcard.active{border-color:var(--acc);box-shadow:0 0 0 1px var(--acc)}
+.wcard img{width:100%;height:100%;object-fit:cover;display:block;background:#0a0e13}
+.wcard.none img{visibility:hidden}
+.wcard .wph{position:absolute;inset:0;display:none;flex-direction:column;align-items:center;
+  justify-content:center;gap:8px;color:#4d5f74;font-size:11.5px;
+  background:linear-gradient(160deg,#161e29,#0c1117)}
+.wcard.none .wph{display:flex}
+.wph .wpico{width:30px;height:44px;border:2px solid #34445a;border-radius:5px;position:relative}
+.wph .wpico::after{content:'';position:absolute;left:50%;bottom:-8px;transform:translateX(-50%);
+  width:10px;height:2px;border-radius:2px;background:#34445a}
+.wcard .wbar{position:absolute;left:0;right:0;bottom:0;display:flex;align-items:center;gap:6px;
+  padding:20px 10px 9px;font-size:12.5px;color:#eef4fb;
+  background:linear-gradient(to top,rgba(4,7,11,.94),rgba(4,7,11,.5) 58%,transparent)}
+.wnm{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-weight:500}
+.wtag{position:absolute;top:8px;left:8px;display:flex;align-items:center;gap:5px;
+  padding:2px 8px;border-radius:999px;font-size:10px;line-height:16px;
+  background:rgba(8,12,18,.72);border:1px solid rgba(255,255,255,.12);color:var(--tx2)}
+.wtag i{width:6px;height:6px;border-radius:50%;background:var(--tx3);display:block}
+.wtag.live i{background:var(--ok);box-shadow:0 0 0 3px rgba(63,191,127,.16)}
+.wtag.live{color:#c8f0da}
+.wage{position:absolute;top:8px;right:8px;font-size:10px;line-height:16px;padding:2px 7px;
+  border-radius:999px;background:rgba(8,12,18,.72);color:var(--tx3);
+  border:1px solid rgba(255,255,255,.08);display:none}
+.wcard.stale .wage{display:block}
+/* 侧栏列表项也带一张小缩略图，切换设备不用靠猜 */
+.dev{display:flex;gap:10px;align-items:center}
+.dev .th{width:34px;height:62px;flex:none;border-radius:6px;overflow:hidden;
+  background:#0a0e13;border:1px solid var(--line)}
+.dev .th img{width:100%;height:100%;object-fit:cover;display:block}
+.dev .th.none img{visibility:hidden}
+.dev .txt{flex:1;min-width:0}
+.dev .nm{gap:6px}
+.dev .nm span.devname{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.dev .badge{flex:none;white-space:nowrap}
+.dev .meta{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.gate{position:fixed;inset:0;display:flex;align-items:center;justify-content:center;background:var(--bg0);color:var(--tx3);font-size:13px;z-index:20}
+/* 手机端专用元素：桌面默认全部隐藏 */
+.only-m{display:none}
+.dock{display:none}
+.scrim{display:none}
+.mname{display:none}
+
+/* ===== 移动端（脚本按 UA / 指针类型判定后给 <html> 加 .mobile）=====
+   桌面保持左侧设备栏 + 顶部工具栏；移动端只留被控画面，设备列表进抽屉、按键进底栏。 */
+html.mobile{height:100%}
+html.mobile body{height:100dvh;overscroll-behavior:none}
+/* 手机端上方完全不放任何东西：☰ / 设备名 / 连接点 / 缩放全部收进可拖动的浮动球，
+   画面从状态栏下方一路铺到屏幕底部。桌面顶栏保持原样。 */
+html.mobile .top{display:none}
+html.mobile #acct,
+html.mobile #btnRefresh,
+html.mobile #btnSite,
+html.mobile #btnLogout{display:none}
+html.mobile .only-m{display:inline-flex;align-items:center;justify-content:center}
+html.mobile .btn.icon{padding:6px 11px;font-size:16px;line-height:1}
+html.mobile .wrap{height:100dvh}
+html.mobile .main{position:relative;width:100%;height:100%}
+/* 设备列表：左侧抽屉 */
+html.mobile .side{position:fixed;top:0;bottom:0;left:0;width:82vw;max-width:320px;z-index:30;
+  padding-top:env(safe-area-inset-top);transform:translateX(-102%);
+  transition:transform .22s ease;box-shadow:0 0 40px rgba(0,0,0,.6)}
+html.mobile.drawer .side{transform:none}
+html.mobile .side h2{margin-top:14px}
+html.mobile .hint{display:none}   /* 手机端顶部留给设备名药丸，模式信息在「更多」里 */
+html.mobile .sidehead{padding-right:6px}
+html.mobile .dev{padding:14px 13px}
+html.mobile .scrim{display:block;position:fixed;inset:0;z-index:25;background:rgba(4,7,10,.58);
+  opacity:0;pointer-events:none;transition:opacity .2s}
+html.mobile.drawer .scrim,
+html.mobile.sheet .scrim{opacity:1;pointer-events:auto}
+/* 工具栏：底部弹出的按键面板，避免横向挤爆 */
+html.mobile .toolbar{position:fixed;left:0;right:0;bottom:0;z-index:28;height:auto;
+  padding:12px 12px calc(12px + env(safe-area-inset-bottom));
+  display:grid;grid-template-columns:repeat(3,1fr);gap:8px;
+  border-top:1px solid var(--line);border-bottom:none;border-radius:16px 16px 0 0;
+  transform:translateY(112%);transition:transform .22s ease}
+html.mobile.sheet .toolbar{transform:none}
+html.mobile .toolbar .lbl,
+html.mobile .toolbar .spacer{display:none}
+html.mobile .toolbar .btn{padding:11px 6px;font-size:13px;text-align:center}
+/* 画面铺满整屏（含刘海/手势区），所有控件悬浮在画面上层 */
+html.mobile .stage{position:absolute;inset:0 0 calc(62px + env(safe-area-inset-bottom));flex:none;background:#000}
+/* 手机端设备墙：两列卡片，底部留出 dock 的高度，别让最后一行被按键栏压住 */
+html.mobile .wall{padding:10px 10px calc(68px + env(safe-area-inset-bottom))}
+html.mobile .wall.on{grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:10px}
+html.mobile .wcard{max-width:none;border-radius:10px}
+html.mobile .wbar{padding:16px 9px 8px;font-size:12px}
+html.mobile video,
+html.mobile #snapImg{width:100%;height:100%;max-width:none;max-height:none;object-fit:contain}
+/* 铺满：按长边裁切，横屏时画面能吃掉整块屏幕（触控坐标同步按裁切反算） */
+html.mobile.fill video,
+html.mobile.fill #snapImg{object-fit:cover}
+html.mobile .mname{display:none}   /* 设备名在设备墙卡片上，不再固定在画面上方 */
+/* 连接质量不再做悬浮胶囊遮挡画面：整块搬进底部「更多」面板（见脚本里的 DOM 搬移） */
+html.mobile .status{grid-column:1/-1;position:static;display:grid;
+  grid-template-columns:1fr 1fr;gap:6px 10px;height:auto;
+  margin:2px 0 0;padding:10px 12px;border-radius:10px;
+  background:rgba(255,255,255,.05);border:1px solid rgba(255,255,255,.09);
+  font-size:11px;color:var(--tx2);white-space:normal;overflow:visible;pointer-events:auto}
+html.mobile .status::before{content:"连接质量";grid-column:1/-1;
+  font-size:11px;color:var(--tx3);letter-spacing:.5px;padding-bottom:3px;
+  border-bottom:1px solid rgba(255,255,255,.07)}
+html.mobile .status #stDev{display:block;grid-column:1/-1}
+/* 底部按键条 */
+html.mobile .dock{display:flex;position:fixed;left:0;right:0;bottom:0;z-index:14;
+  height:calc(54px + env(safe-area-inset-bottom));padding:0 4px env(safe-area-inset-bottom);
+  background:linear-gradient(0deg,rgba(6,9,14,.94),rgba(6,9,14,.6));
+  -webkit-backdrop-filter:blur(10px);backdrop-filter:blur(10px);
+  border-top:1px solid rgba(255,255,255,.06);align-items:stretch;pointer-events:none}
+html.mobile .dock button{pointer-events:auto;flex:1;background:none;border:0;color:var(--tx2);cursor:pointer;border-radius:10px;
+  display:flex;flex-direction:column;align-items:center;justify-content:center;gap:3px;font-size:11px}
+html.mobile .dock button:active{background:var(--bg2);color:var(--tx)}
+html.mobile .dock button i{font-style:normal;font-size:17px;line-height:1}
+html.mobile .dock button.on{color:var(--acc)}
+.mname{position:absolute;top:calc(env(safe-area-inset-top) + 10px);left:50%;
+  transform:translateX(-50%);z-index:6;
+  max-width:56%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;
+  font-size:12px;padding:4px 12px;border-radius:999px;
+  background:rgba(10,15,22,.72);border:1px solid rgba(255,255,255,.07);color:var(--tx2);pointer-events:none}
+/* 竖屏引导：16:10 的平板画面横过来后，占屏比例从约 3 成升到 7 成以上。
+   只在首次进入画面时短暂提示一次，随后自动淡出并永久不再出现，避免常驻遮挡画面。
+   纯展示层（pointer-events:none），绝不拦截对设备画面的点击；横屏入口在「更多」。 */
+.rotate-tip{display:none}
+html.mobile .rotate-tip{display:none;position:absolute;z-index:8;
+  left:50%;bottom:calc(96px + env(safe-area-inset-bottom));transform:translateX(-50%);
+  align-items:center;gap:6px;white-space:nowrap;font-size:11.5px;color:var(--tx2);
+  padding:7px 14px;border-radius:999px;background:rgba(20,28,38,.86);
+  border:1px solid rgba(255,255,255,.1);pointer-events:none;
+  -webkit-backdrop-filter:blur(6px);backdrop-filter:blur(6px);
+  opacity:0;transition:opacity .45s ease}
+html.mobile .stage.playing .rotate-tip.show{display:inline-flex;opacity:1}
+html.mobile .stage.playing .rotate-tip.out{display:inline-flex;opacity:0}
+html.mobile.landscape .rotate-tip{display:none!important}
+html.mobile.landscape .wrap{height:100dvh}
+html.mobile.landscape .dock{height:calc(48px + env(safe-area-inset-bottom))}
+html.mobile.landscape .stage{position:absolute;inset:0 0 calc(56px + env(safe-area-inset-bottom));flex:none;background:#000}
+html.mobile.landscape .status{font-size:10.5px}
+html.mobile.landscape .side{width:46vw;max-width:300px}
+
+:focus-visible{outline:2px solid rgba(76,141,255,.7);outline-offset:2px}
+@media (prefers-reduced-motion:reduce){*{transition:none!important;animation:none!important}}
+.btn{display:inline-flex;align-items:center;justify-content:center;gap:5px;font-weight:500;font-size:12.5px;white-space:nowrap}
+.btn.on{background:rgba(76,141,255,.2);border-color:var(--acc);color:#b9d4ff}
+.btn.danger{background:rgba(242,107,107,.14);border-color:rgba(242,107,107,.42);color:#ffb3b3}
+.btn.danger:hover{background:rgba(242,107,107,.24)}
+.toolbar{min-height:48px;height:auto;padding:6px 14px;gap:6px;overflow-x:auto}
+.tgrp{display:inline-flex;align-items:center;gap:5px;padding:2px;background:rgba(255,255,255,.025);border:1px solid rgba(255,255,255,.05);border-radius:10px}
+.tgrp .btn{border-color:transparent;background:transparent;padding:5px 10px;border-radius:7px}
+.tgrp .btn:hover{background:var(--bg3)}
+.tgrp .btn.on{background:rgba(76,141,255,.24);border-color:rgba(76,141,255,.55);color:#fff}
+.dev-kind{font-size:10.5px;padding:1px 6px;border-radius:5px;background:rgba(76,141,255,.14);color:#9fc3ff;font-weight:600}
+.wcard.land{aspect-ratio:16/10;max-width:340px}
+@media (min-width:720px){.wall.on .wcard.land{grid-column:span 2;max-width:380px}}
+
+/* ===== Zoom Layer & Virtual Cursor ===== */
+.zoom-layer{width:100%;height:100%;display:flex;align-items:center;justify-content:center;position:relative;transform-origin:center center;will-change:transform;touch-action:none}
+.stage{touch-action:none;user-select:none;-webkit-user-select:none}
+.vcursor{position:absolute;left:0;top:0;width:22px;height:22px;pointer-events:none;z-index:11;display:none;transform:translate(-2px,-2px);filter:drop-shadow(0 2px 5px rgba(0,0,0,.75))}
+.vcursor.on{display:block}
+.vcursor svg{width:22px;height:22px;display:block}
+.vcursor::after{content:"";position:absolute;left:-5px;top:-5px;width:16px;height:16px;border-radius:50%;border:2px solid var(--acc);opacity:0;transform:scale(.5);transition:.18s}
+.vcursor.pulse::after{opacity:1;transform:scale(1.35)}
+.vcursor.drag::after{opacity:1;transform:scale(1.1);border-color:var(--warn);background:rgba(224,169,92,.22)}
+
+/* ===== Floating Zoom HUD ===== */
+.zoom-hud{position:absolute;top:12px;right:12px;z-index:12;display:none;align-items:center;gap:4px;padding:4px 6px;border-radius:999px;background:rgba(16,22,30,.88);border:1px solid rgba(255,255,255,.14);-webkit-backdrop-filter:blur(10px);backdrop-filter:blur(10px);box-shadow:0 8px 24px rgba(0,0,0,.45)}
+.zoom-hud.on{display:inline-flex}
+.zoom-hud button{background:transparent;border:1px solid transparent;color:var(--tx);border-radius:999px;min-width:30px;height:28px;padding:0 8px;font-size:12px;cursor:pointer}
+.zoom-hud button:hover{background:rgba(255,255,255,.08)}
+.zoom-hud button.on{background:rgba(76,141,255,.28);border-color:rgba(76,141,255,.6);color:#fff}
+.zoom-hud .sep{width:1px;height:16px;background:rgba(255,255,255,.12);margin:0 2px}
+html.mobile .zoom-hud{top:calc(env(safe-area-inset-top) + 10px);right:10px}
+
+/* ===== Floating Mouse Control Pad (鼠标操作盘) ===== */
+.mpad{position:absolute;right:16px;bottom:16px;width:296px;z-index:16;display:none;flex-direction:column;border-radius:16px;background:rgba(18,25,34,.9);border:1px solid rgba(255,255,255,.15);-webkit-backdrop-filter:blur(14px);backdrop-filter:blur(14px);box-shadow:0 16px 42px rgba(0,0,0,.6);overflow:hidden;touch-action:none;user-select:none}
+.mpad.on{display:flex}
+.mpad.mini{width:236px}
+.mpad.mini .mp-surface{height:96px}
+.mp-head{display:flex;align-items:center;gap:6px;padding:8px 10px;background:rgba(255,255,255,.04);border-bottom:1px solid rgba(255,255,255,.08);cursor:move}
+.mp-title{font-size:12px;font-weight:600;color:var(--tx);display:flex;align-items:center;gap:5px;flex:1}
+.mp-seg{display:inline-flex;background:rgba(0,0,0,.35);border:1px solid rgba(255,255,255,.1);border-radius:8px;padding:2px}
+.mp-seg button{border:0;background:transparent;color:var(--tx2);font-size:11px;padding:3px 8px;border-radius:6px;cursor:pointer}
+.mp-seg button.on{background:var(--acc);color:#fff;font-weight:600}
+.mp-ico{border:0;background:transparent;color:var(--tx2);width:26px;height:26px;border-radius:7px;cursor:pointer;font-size:13px;display:grid;place-items:center}
+.mp-ico:hover{background:rgba(255,255,255,.1);color:#fff}
+.mp-surface{display:grid;grid-template-columns:1fr 44px;height:152px;border-bottom:1px solid rgba(255,255,255,.08)}
+.mp-area{position:relative;display:flex;align-items:center;justify-content:center;background:radial-gradient(circle at 50% 50%,rgba(76,141,255,.1),transparent 72%);cursor:crosshair;touch-action:none}
+.mp-area::before{content:"";position:absolute;inset:12px;border:1px dashed rgba(255,255,255,.11);border-radius:10px;pointer-events:none}
+.mp-area span{font-size:11px;color:rgba(163,179,197,.55);pointer-events:none;text-align:center;line-height:1.5;padding:0 10px}
+.mp-wheel{display:flex;flex-direction:column;align-items:center;justify-content:space-between;padding:10px 0;background:rgba(0,0,0,.25);border-left:1px solid rgba(255,255,255,.08);color:var(--tx3);font-size:10.5px;cursor:ns-resize;touch-action:none}
+.mp-wheel i{font-style:normal;font-size:11px;opacity:.75}
+.mp-btns{display:grid;grid-template-columns:1.25fr 1fr .9fr .9fr 1.15fr;gap:5px;padding:8px}
+.mp-btns button{height:38px;border-radius:9px;border:1px solid rgba(255,255,255,.12);background:rgba(255,255,255,.06);color:var(--tx);font-size:12px;font-weight:500;cursor:pointer;touch-action:manipulation}
+.mp-btns button:active{background:rgba(76,141,255,.32);border-color:var(--acc)}
+.mp-btns button.on{background:rgba(224,169,92,.26);border-color:var(--warn);color:#ffe1a8}
+html.mobile .mpad{right:10px;bottom:12px;width:min(304px,calc(100vw - 20px))}
+
+/* ===== Virtual Keyboard Drawer (虚拟键盘) ===== */
+.vkbd{flex:none;display:none;flex-direction:column;gap:6px;padding:8px 10px 10px;background:rgba(17,23,32,.97);border-top:1px solid var(--line);z-index:19;user-select:none}
+.vkbd.on{display:flex}
+.vk-top{display:flex;align-items:center;gap:6px;flex-wrap:wrap}
+.vk-input{flex:1;min-width:160px;height:34px;padding:0 11px;border-radius:8px;border:1px solid var(--line);background:var(--bg0);color:var(--tx);font-size:13px}
+.vk-input:focus{outline:none;border-color:var(--acc)}
+.vk-tabs{display:inline-flex;background:var(--bg0);border:1px solid var(--line);border-radius:8px;padding:2px}
+.vk-tabs button{border:0;background:transparent;color:var(--tx2);font-size:11.5px;padding:4px 9px;border-radius:6px;cursor:pointer}
+.vk-tabs button.on{background:var(--bg3);color:#fff;font-weight:600}
+.vk-bar{display:flex;align-items:center;gap:5px;overflow-x:auto;padding-bottom:2px;scrollbar-width:none}
+.vk-bar::-webkit-scrollbar{display:none}
+.vk-chip{flex:none;height:30px;padding:0 10px;border-radius:7px;border:1px solid var(--line);background:var(--bg2);color:var(--tx2);font-size:11.5px;cursor:pointer;white-space:nowrap}
+.vk-chip:hover{background:var(--bg3);color:#fff}
+.vk-chip.mod{font-weight:600;color:var(--tx)}
+.vk-chip.armed{border-color:var(--acc);background:rgba(76,141,255,.22);color:#cfe1ff}
+.vk-chip.locked{border-color:var(--acc);background:var(--acc);color:#fff}
+.vk-pane{display:none;flex-direction:column;gap:5px}
+.vk-pane.on{display:flex}
+.vk-row{display:flex;gap:5px;justify-content:center}
+.vk-k{flex:1;min-width:0;height:38px;border-radius:8px;border:1px solid rgba(255,255,255,.1);background:var(--bg2);color:var(--tx);font-size:13px;font-weight:500;cursor:pointer;display:flex;align-items:center;justify-content:center;padding:0 4px;touch-action:manipulation}
+.vk-k:hover{background:var(--bg3)}
+.vk-k:active,.vk-k.on{background:var(--acc);border-color:var(--acc);color:#fff}
+.vk-k.w15{flex:1.5}.vk-k.w2{flex:2}.vk-k.w4{flex:4.2}
+.vk-k.fn{font-size:11.5px;color:var(--tx2);background:rgba(255,255,255,.04)}
+.vk-fn-grid{display:grid;grid-template-columns:repeat(6,1fr);gap:5px}
+html.mobile .vkbd{position:fixed;left:0;right:0;bottom:calc(54px + env(safe-area-inset-bottom));padding:8px 6px;box-shadow:0 -10px 30px rgba(0,0,0,.55)}
+html.mobile.landscape .vkbd{bottom:calc(48px + env(safe-area-inset-bottom))}
+html.mobile .vk-k{height:40px;font-size:13.5px}
+html.mobile .toolbar{grid-template-columns:repeat(3,1fr);max-height:76dvh;overflow-y:auto}
+html.mobile .toolbar .tgrp{display:contents}
+html.mobile .toolbar .tgrp .btn{background:var(--bg2);border:1px solid var(--line)}
+
+.only-m{display:none!important}
+html.mobile .only-m{display:inline-flex!important}
+.ico-svg{width:15px;height:15px;stroke:currentColor;fill:none;stroke-width:2;stroke-linecap:round;stroke-linejoin:round;flex:none}
+.dock .ico-svg{width:19px;height:19px}
+.mp-btns button{white-space:nowrap;padding:0 4px;font-size:11.5px}
+.vk-k{white-space:nowrap;overflow:hidden}
+html.mobile #vkPassBtn{display:none!important}
+html.mobile .vk-k{font-size:12.5px;padding:0 2px}
+html.mobile .vk-row{gap:3.5px}
+
+</style>
+</head>
+<body>
+<div class="top">
+  <button class="btn icon only-m" id="btnDev" aria-label="我的设备">☰</button>
+  <div class="brand" id="brand">PadRelay <small>同一账号 · 设备清单 · 远控</small></div>
+  <div class="spacer"></div>
+  <span class="pill" id="acct">未登录</span>
+  <span class="pill off" id="wsState">未连接</span>
+  <button class="btn icon only-m" id="btnView" aria-label="画面缩放">适应</button>
+  <button class="btn" id="btnRefresh">刷新</button>
+  <button class="btn" id="btnSite">官网</button>
+  <button class="btn" id="btnLogout">退出</button>
+</div>
+
+<div class="wrap">
+  <aside class="side">
+    <div class="sidehead">
+      <h2>我的设备 <span id="devCount"></span></h2>
+      <button class="btn icon only-m" id="btnSideClose" aria-label="收起">✕</button>
+    </div>
+    <div class="devices" id="devList"><div class="empty">正在读取设备清单…</div></div>
+  </aside>
+  <main class="main">
+    <div class="toolbar">
+      <span class="lbl" id="curName">未选择设备</span>
+      <div class="spacer"></div>
+      <div class="tgrp" aria-label="交互控制">
+        <button class="btn" id="btnMousePad" title="打开悬浮鼠标操作盘与触控板模式"><svg class="ico-svg" viewBox="0 0 24 24"><rect x="7" y="3" width="10" height="18" rx="5"/><path d="M12 7v4"/></svg>鼠标盘</button>
+        <button class="btn" id="btnVkbd" title="打开屏幕虚拟键盘与组合键"><svg class="ico-svg" viewBox="0 0 24 24"><rect x="2" y="5" width="20" height="14" rx="2"/><path d="M6 9h.01M10 9h.01M14 9h.01M18 9h.01M6 13h.01M18 13h.01M8 16h8"/></svg>键盘</button>
+        <button class="btn" id="btnZoomOut" title="缩小本地画面" aria-label="缩小画面">－</button>
+        <button class="btn" id="btnZoomReset" title="点击复位 100%">100%</button>
+        <button class="btn" id="btnZoomIn" title="放大本地画面" aria-label="放大画面">＋</button>
+        <button class="btn" id="btnPinchMode" title="切换双指捏合作用对象">双指：本地缩放</button>
+      </div>
+      <div class="tgrp" aria-label="系统按键">
+        <button class="btn" data-key="back">返回</button>
+        <button class="btn" data-key="home">主页</button>
+        <button class="btn" data-key="recents">多任务</button>
+        <button class="btn" data-key="power">唤醒</button>
+      </div>
+      <div class="tgrp" aria-label="画质与画面">
+        <button class="btn" id="btnMode">画面：实时</button>
+        <button class="btn" id="btnQ">画质：均衡</button>
+        <button class="btn" id="btnRes">分辨率：自动</button>
+        <button class="btn" id="btnSnap">取快照</button>
+      </div>
+      <div class="tgrp" aria-label="剪贴板与文件">
+        <button class="btn" id="btnText">发文本…</button>
+        <button class="btn" id="btnClipSend" title="发送本机剪贴板到设备">剪贴板→</button>
+        <button class="btn" id="btnClipGet" title="读取设备剪贴板">←剪贴板</button>
+        <button class="btn" id="btnUpload">传文件…</button>
+      </div>
+      <button class="btn danger" id="btnDetach">断开</button>
+      <!-- 移动端「更多」面板附加操作 -->
+      <button class="btn only-m" id="btnViewM">画面：适应</button>
+      <button class="btn only-m" id="btnRefreshM">刷新设备</button>
+      <button class="btn only-m" id="btnFullM">全屏横屏 / 退出</button>
+      <button class="btn only-m" id="btnSiteM">访问官网</button>
+      <button class="btn only-m" id="btnLogoutM">退出登录</button>
+    </div>
+    <div class="stage" id="stage">
+      <div class="zoom-layer" id="zoomLayer">
+        <video id="player" muted autoplay playsinline webkit-playsinline></video>
+        <img id="snapImg" alt="设备快照">
+      </div>
+      <div class="vcursor" id="vCursor" aria-hidden="true">
+        <svg viewBox="0 0 24 24"><path d="M3 2.5L19.5 11.5L12 13.5L9 20.5L3 2.5Z" fill="#fff" stroke="#0b0f14" stroke-width="1.8" stroke-linejoin="round"/></svg>
+      </div>
+      <div class="zoom-hud" id="zoomHud" role="toolbar" aria-label="画面缩放控制">
+        <button type="button" id="hudZoomOut" aria-label="缩小">－</button>
+        <button type="button" id="hudZoomLbl" title="复位 100%">100%</button>
+        <button type="button" id="hudZoomIn" aria-label="放大">＋</button>
+        <span class="sep"></span>
+        <button type="button" id="hudPanLock" title="开启后单指拖动平移本地放大画面"><svg class="ico-svg" viewBox="0 0 24 24"><path d="M12 3v18M3 12h18M6 9l-3 3 3 3M18 9l3 3-3 3"/></svg>拖移</button>
+        <span class="sep"></span>
+        <button type="button" id="hudRemoteOut" title="向远端发送缩小手势（Ctrl+滚轮 / 双指捏合）">远端－</button>
+        <button type="button" id="hudRemoteIn" title="向远端发送放大手势（Ctrl+滚轮 / 双指张开）">远端＋</button>
+      </div>
+      <!-- 悬浮鼠标操作盘 -->
+      <div class="mpad" id="mousePad" role="region" aria-label="鼠标操作盘">
+        <div class="mp-head" id="mpDrag">
+          <span class="mp-title"><svg class="ico-svg" viewBox="0 0 24 24"><rect x="7" y="3" width="10" height="18" rx="5"/><path d="M12 7v4"/></svg>鼠标操作盘</span>
+          <div class="mp-seg" role="group" aria-label="触控模式">
+            <button type="button" id="mpModePad" class="on">触控板</button>
+            <button type="button" id="mpModeDirect">直触</button>
+          </div>
+          <button type="button" class="mp-ico" id="mpMini" title="折叠 / 展开" aria-label="折叠或展开">▁</button>
+          <button type="button" class="mp-ico" id="mpClose" title="关闭鼠标盘" aria-label="关闭鼠标盘">✕</button>
+        </div>
+        <div class="mp-surface">
+          <div class="mp-area" id="padArea"><span>滑动移光标 · 轻点左键<br>双指轻点右键 · 双指滑动滚轮</span></div>
+          <div class="mp-wheel" id="padWheel" title="上下滑动滚动滚轮"><i>▲</i><span>滚轮</span><i>▼</i></div>
+        </div>
+        <div class="mp-btns">
+          <button type="button" id="mpLeft">左键</button>
+          <button type="button" id="mpDragLock" title="锁定按住左键，方便单手拖窗口或选文字">拖拽锁</button>
+          <button type="button" id="mpDbl" title="在光标处双击">双击</button>
+          <button type="button" id="mpMid" title="鼠标中键">中键</button>
+          <button type="button" id="mpRight">右键</button>
+        </div>
+      </div>
+      <div class="mname" id="mName">未选择设备</div>
+      <div class="rotate-tip" id="btnRotate">↻ 横屏使用，画面更大</div>
+      <div class="hint" id="modeHint"></div>
+      <div class="placeholder" id="ph"><b>从左侧「我的设备」选一台开始</b>同一账号下注册的手机、平板和电脑都会自动出现在这里</div>
+      <!-- 设备墙：未选中设备时铺满主区，缩略图卡片一点即进 -->
+      <div class="wall" id="devWall"></div>
+      <div class="stall" id="stall"><b>已连接，正在等待画面…</b>设备静止时首帧可能来得慢，点这里重试；<br>若对方电脑开启了「本机确认」，请先在被控电脑上点击允许<span class="diag" id="stallInfo"></span></div>
+    </div>
+    <!-- 屏幕虚拟键盘 -->
+    <section class="vkbd" id="vkbd" aria-label="虚拟键盘">
+      <div class="vk-top">
+        <input class="vk-input" id="vkText" type="text" placeholder="输入中文或长文本（回车直接发送）…" autocomplete="off">
+        <button type="button" class="btn pri" id="vkSend">发送</button>
+        <button type="button" class="btn" id="vkSendEnter" title="发送文字并附带回车">发送+⏎</button>
+        <div class="vk-tabs" role="tablist">
+          <button type="button" id="vkTabMain" class="on">主键盘</button>
+          <button type="button" id="vkTabFn">功能 / 导航</button>
+        </div>
+        <button type="button" class="btn" id="vkPassBtn" title="开启后本机物理键盘按键直接发往远端">物理键盘：关</button>
+        <button type="button" class="btn" id="vkClose" aria-label="收起键盘">✕</button>
+      </div>
+      <div class="vk-bar" id="vkQuickBar">
+        <button type="button" class="vk-chip mod" data-vmod="ctrl">Ctrl</button>
+        <button type="button" class="vk-chip mod" data-vmod="alt">Alt</button>
+        <button type="button" class="vk-chip mod" data-vmod="shift">Shift</button>
+        <button type="button" class="vk-chip mod" data-vmod="win">Win</button>
+        <button type="button" class="vk-chip" data-vkey="escape">Esc</button>
+        <button type="button" class="vk-chip" data-vkey="tab">Tab</button>
+        <button type="button" class="vk-chip" data-vkey="ctrl+c">复制 C</button>
+        <button type="button" class="vk-chip" data-vkey="ctrl+v">粘贴 V</button>
+        <button type="button" class="vk-chip" data-vkey="ctrl+x">剪切 X</button>
+        <button type="button" class="vk-chip" data-vkey="ctrl+z">撤销 Z</button>
+        <button type="button" class="vk-chip" data-vkey="ctrl+a">全选 A</button>
+        <button type="button" class="vk-chip" data-vkey="ctrl+s">保存 S</button>
+        <button type="button" class="vk-chip" data-vkey="alt+tab">切窗 Alt+Tab</button>
+        <button type="button" class="vk-chip" data-vkey="win+d">桌面 Win+D</button>
+        <button type="button" class="vk-chip" data-vkey="alt+f4">关窗 Alt+F4</button>
+      </div>
+      <div class="vk-pane on" id="vkPaneMain"></div>
+      <div class="vk-pane" id="vkPaneFn">
+        <div class="vk-fn-grid">
+          <button type="button" class="vk-k fn" data-vkey="f1">F1</button>
+          <button type="button" class="vk-k fn" data-vkey="f2">F2</button>
+          <button type="button" class="vk-k fn" data-vkey="f3">F3</button>
+          <button type="button" class="vk-k fn" data-vkey="f4">F4</button>
+          <button type="button" class="vk-k fn" data-vkey="f5">F5</button>
+          <button type="button" class="vk-k fn" data-vkey="f6">F6</button>
+          <button type="button" class="vk-k fn" data-vkey="f7">F7</button>
+          <button type="button" class="vk-k fn" data-vkey="f8">F8</button>
+          <button type="button" class="vk-k fn" data-vkey="f9">F9</button>
+          <button type="button" class="vk-k fn" data-vkey="f10">F10</button>
+          <button type="button" class="vk-k fn" data-vkey="f11">F11</button>
+          <button type="button" class="vk-k fn" data-vkey="f12">F12</button>
+          <button type="button" class="vk-k fn" data-vkey="insert">Ins</button>
+          <button type="button" class="vk-k fn" data-vkey="delete">Del</button>
+          <button type="button" class="vk-k fn" data-vkey="key_home">Home</button>
+          <button type="button" class="vk-k fn" data-vkey="end">End</button>
+          <button type="button" class="vk-k fn" data-vkey="pageup">PgUp</button>
+          <button type="button" class="vk-k fn" data-vkey="pagedown">PgDn</button>
+          <button type="button" class="vk-k fn" data-vkey="printscreen">PrtSc</button>
+          <button type="button" class="vk-k fn" data-vkey="contextmenu">菜单键</button>
+          <button type="button" class="vk-k fn" data-vkey="back">↩ 返回</button>
+          <button type="button" class="vk-k fn" data-vkey="home">◉ 主页/Win</button>
+          <button type="button" class="vk-k fn" data-vkey="recents">▤ 多任务</button>
+          <button type="button" class="vk-k fn" data-vkey="power">⏻ 唤醒</button>
+          <button type="button" class="vk-k fn" data-vkey="vol_down">🔉 音量-</button>
+          <button type="button" class="vk-k fn" data-vkey="vol_up">🔊 音量+</button>
+          <button type="button" class="vk-k fn" id="vkRemoteZoomOut">远端缩小－</button>
+          <button type="button" class="vk-k fn" id="vkRemoteZoomIn">远端放大＋</button>
+          <button type="button" class="vk-k fn" data-vkey="ctrl+w">关标签 W</button>
+          <button type="button" class="vk-k fn" data-vkey="ctrl+shift+t">恢复标签</button>
+        </div>
+      </div>
+    </section>
+    <div class="status">
+      <span id="stRes">分辨率 —</span><span id="stFps">帧率 —</span>
+      <span id="stRate">码率 —</span><span id="stRtt">延迟 —</span><span id="stDev">设备 —</span>
+    </div>
+    <div class="dock">
+      <button type="button" id="btnDockDev"><i>☰</i><span>设备</span></button>
+      <button type="button" data-key="back"><i>↩</i><span>返回</span></button>
+      <button type="button" id="btnDockMouse"><i><svg class="ico-svg" viewBox="0 0 24 24"><rect x="7" y="3" width="10" height="18" rx="5"/><path d="M12 7v4"/></svg></i><span>鼠标盘</span></button>
+      <button type="button" id="btnDockKbd"><i><svg class="ico-svg" viewBox="0 0 24 24"><rect x="2" y="5" width="20" height="14" rx="2"/><path d="M6 9h.01M10 9h.01M14 9h.01M18 9h.01M6 13h.01M18 13h.01M8 16h8"/></svg></i><span>键盘</span></button>
+      <button type="button" id="btnDockZoom"><i><svg class="ico-svg" viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5M11 8v6M8 11h6"/></svg></i><span>缩放</span></button>
+      <button type="button" id="btnMore"><i>⋯</i><span>更多</span></button>
+    </div>
+  </main>
+</div>
+
+<div class="scrim" id="scrim"></div>
+<div class="toast" id="toast"></div>
+
+<div class="gate" id="gate">正在校验登录状态…</div>
+
+<script src="/jmuxer.min.js"></script>
+<script>
+(function(){
+  'use strict';
+  // 手机端：连接质量信息不再悬浮在画面上，整块搬进底部导航条「更多」打开的面板。
+  if(document.documentElement.classList.contains('mobile')){
+    var statusBox=document.querySelector('.status'), morePanel=document.querySelector('.toolbar');
+    if(statusBox && morePanel) morePanel.appendChild(statusBox);
+  }
+  var $ = function(id){ return document.getElementById(id); };
+  var sock=null, mux=null, session='', account='', current='', devW=0, devH=0, devices=[];
+  // 设备墙状态：wallOn=当前显示缩略图网格；wallSig 用来判断设备清单是否真的变了，
+  // 没变就不重建 DOM（否则服务端每次推 devices 都会让缩略图闪一下）。
+  var wallOn=true, wallSig='', thumbTimer=null, thumbBusy=false;
+  var frames=0, bytes=0, lastStat=Date.now(), pressing=false;
+  var lastFrameAt=0, attachAt=0, totalFrames=0, totalBytes=0, firstNalType=-1;
+  var blackStreak=0, blackCanvas=null;
+  // 自动降级管理：降级不是终局，定时试探回实时；每次再降级把退避加倍。
+  var autoSnapAt=0, snapRetryAt=0, snapTries=0;
+  // getVideoPlaybackQuality() 在不少 Android WebView 的 MSE 路径下恒为 0，
+  // 只有在它「曾经报过正数」之后，才允许拿它当解码停滞的旁证。
+  var statFramesSeen=false, lastStatFrames=-1, lastStatProgressAt=0;
+  var toastTimer=null;
+  function toast(msg, ms){
+    var t=$('toast'); t.textContent=msg; t.classList.add('on');
+    clearTimeout(toastTimer); toastTimer=setTimeout(function(){ t.classList.remove('on'); }, ms||4200);
+  }
+  // 横屏引导只露一次：约 2.2 秒后淡出并记住，之后不再出现。
+  // 元素本身 pointer-events:none，显示期间也不拦画面点击；横屏入口在浮动球菜单里。
+  var rotateTipKey='padrelay.rotateTipShown';
+  var rotateTipArmed=false, rotateTipFade=null, rotateTipDrop=null;
+  function armRotateTip(){
+    if(rotateTipArmed) return;
+    var d=document.documentElement, tip=$('btnRotate');
+    if(!tip || !d.classList.contains('mobile') || d.classList.contains('landscape')) return;
+    if($('stage').className.indexOf('playing')<0 || $('stall').classList.contains('on')) return;
+    var seen=false; try{ seen=localStorage.getItem(rotateTipKey)==='1'; }catch(e){}
+    if(seen) return;
+    rotateTipArmed=true;
+    tip.classList.remove('out'); tip.classList.add('show');
+    rotateTipFade=setTimeout(function(){ tip.classList.add('out'); }, 2200);
+    rotateTipDrop=setTimeout(function(){
+      tip.classList.remove('show','out');
+      try{ localStorage.setItem(rotateTipKey,'1'); }catch(e){}
+    }, 2700);
+  }
+  function dropRotateTip(){
+    var tip=$('btnRotate'); if(!tip) return;
+    clearTimeout(rotateTipFade); clearTimeout(rotateTipDrop);
+    tip.classList.remove('show','out');
+    rotateTipArmed=false;
+  }
+  // 把当前视频帧缩到 32×32 采样，返回最亮像素亮度；拿不到就 -1。
+  // 用来识别「帧在进、但屏幕一直是纯黑」= 本机解码没出来。
+  // 关键：某些 WebView 的 canvas 根本取不到视频像素（全透明 / 画布被污染），
+  // 那只是「无法取证」，绝不能当成「画面是黑的」，否则会误切 2fps 快照。
+  function brightestPixel(){
+    try{
+      var v=$('player');
+      if(!v || !v.videoWidth || v.readyState<2 || v.paused) return -1;
+      if(!blackCanvas){ blackCanvas=document.createElement('canvas');
+        blackCanvas.width=32; blackCanvas.height=32; }
+      var ctx=blackCanvas.getContext('2d',{willReadFrequently:true})
+              || blackCanvas.getContext('2d');
+      if(!ctx) return -1;
+      ctx.drawImage(v, 0, 0, 32, 32);
+      var d=ctx.getImageData(0,0,32,32).data, max=0, maxA=0;
+      for(var i=0;i<d.length;i+=4){
+        if(d[i+3]>maxA) maxA=d[i+3];
+        var l=(d[i]+d[i+1]+d[i+2])/3;
+        if(l>max) max=l;
+      }
+      if(maxA<8) return -1;   // 全透明 = 没取到帧，不是黑屏
+      return max;
+    }catch(e){ return -1; }
+  }
+  var qs=new URLSearchParams(location.search);
+  var legacyRootCapture=qs.get('legacyRootCapture')==='1';
+  var autoDev=qs.get('device')||'';
+  var snapTimer=null;
+
+  // 手机端画面缩放：适应(完整显示) / 铺满(按长边裁切)。选择记在本地，桌面端不受影响。
+  var fillMode=false;
+  try{ fillMode = localStorage.getItem('padrelay.fill')==='1'; }catch(e){}
+  function isFill(){
+    return isMobile() && document.documentElement.classList.contains('fill');
+  }
+  function applyFill(on, quiet){
+    var d=document.documentElement;
+    if(on) d.classList.add('fill'); else d.classList.remove('fill');
+    try{ localStorage.setItem('padrelay.fill', on?'1':'0'); }catch(e){}
+    var b=$('btnView'); if(b) b.textContent = on?'铺满':'适应';
+    if(!quiet) toast(on
+      ? (d.classList.contains('landscape')
+          ? '画面：铺满（按长边裁切，触控坐标已同步修正）'
+          : '画面：铺满（竖屏会裁掉两侧，横过来效果更好）')
+      : '画面：适应（完整显示，上下可能留黑边）');
+  }
+  applyFill(fillMode,true);
+
+  // 部分 WebView（华为自带 WebView、小程序 web-view）没有可用的 MSE/H.264，
+  // 此时自动降级为服务端 ffmpeg 解码出的 JPEG 快照轮询。
+  function mseOk(){
+    try{
+      if(!window.MediaSource || !window.JMuxer) return false;
+      return MediaSource.isTypeSupported('video/mp4; codecs="avc1.42E01E"') ||
+             MediaSource.isTypeSupported('video/mp4; codecs="avc1.640028"');
+    }catch(e){ return false; }
+  }
+  var snapMode = qs.get('mode')==='snap' || !mseOk();
+  var rootPreview = false, rootPreviewEpoch = 0, rootPreviewTimer = null, rootPreviewURL = '';
+  var requestRootPreview = null;
+  function viewEl(){ return snapMode || rootPreview ? $('snapImg') : $('player'); }
+  function stopRootPreview(){
+    rootPreviewEpoch++;
+    clearTimeout(rootPreviewTimer);
+    rootPreviewTimer = null;
+    requestRootPreview = null;
+    if(rootPreview){
+      rootPreview = false;
+      $('stage').classList.remove('root-preview');
+      if(!snapMode && !rtcActive) $('modeHint').textContent = '实时 H.264 / MSE';
+    }
+    if(rootPreviewURL){
+      if($('snapImg').src === rootPreviewURL) $('snapImg').removeAttribute('src');
+      URL.revokeObjectURL(rootPreviewURL);
+      rootPreviewURL = '';
+    }
+  }
+  function startRootPreview(){
+    if(!legacyRootCapture || curCaps.indexOf('root') < 0 ||
+       curCaps.indexOf('snapshot') < 0 || snapMode || rtcActive || requestRootPreview) return;
+    var epoch = rootPreviewEpoch, busy = false, inputPending = false, lastRequest = -Infinity;
+    var idleInterval = 6500, inputInterval = 1500;
+    function currentPreview(){ return epoch === rootPreviewEpoch && !document.hidden; }
+    function hasVideo(){
+      var video = $('player');
+      return video.videoWidth > 0 && video.readyState >= 2;
+    }
+    function schedule(delay){
+      clearTimeout(rootPreviewTimer);
+      rootPreviewTimer = setTimeout(tick, delay);
+    }
+    function display(snapshot){
+      if(!snapshot || !currentPreview() || hasVideo()) return;
+      var previewURL = URL.createObjectURL(snapshot);
+      var decoded = new Image();
+      decoded.onerror = function(){ URL.revokeObjectURL(previewURL); };
+      decoded.onload = function(){
+        if(!currentPreview() || hasVideo()){ URL.revokeObjectURL(previewURL); return; }
+        var previous = rootPreviewURL;
+        rootPreviewURL = previewURL;
+        $('snapImg').src = previewURL;
+        rootPreview = true;
+        $('stage').classList.add('root-preview');
+        $('stall').classList.remove('on');
+        $('modeHint').textContent = '快照预览 · 等待实时画面';
+        if(previous) URL.revokeObjectURL(previous);
+      };
+      decoded.src = previewURL;
+    }
+    async function tick(){
+      if(epoch !== rootPreviewEpoch || busy) return;
+      if(hasVideo()){ if(!pressing) stopRootPreview(); return; }
+      if(!currentPreview()){ schedule(idleInterval); return; }
+      var interactive = inputPending;
+      if(interactive && performance.now() - lastRequest < inputInterval){
+        schedule(inputInterval - (performance.now() - lastRequest));
+        return;
+      }
+      inputPending = false;
+      busy = true;
+      lastRequest = performance.now();
+      try{
+        if(interactive){
+          // Use the same capture command as the snapshot button after a gesture.
+          send({t:'cmd',c:'snapshot'});
+          await new Promise(function(resolve){ setTimeout(resolve, 950); });
+        }
+        if(!currentPreview() || hasVideo()) return;
+        var auth = session ? '&s='+encodeURIComponent(session) : '';
+        var url = '/api/snapshot?id='+encodeURIComponent(current)+auth+(interactive?'':'&r=1');
+        var request = new AbortController();
+        var deadline = setTimeout(function(){ request.abort(); }, 3000);
+        try{
+          var response = await fetch(url, {cache:'no-store',signal:request.signal});
+          var age = response.headers.get('X-Snapshot-Age');
+          if(response.ok && age !== null && Number(age) <= (interactive ? 1 : 6) &&
+             /^image\//i.test(response.headers.get('Content-Type') || '')) display(await response.blob());
+        }finally{ clearTimeout(deadline); }
+      }catch(e){}finally{
+        busy = false;
+        if(epoch === rootPreviewEpoch && !hasVideo()) schedule(inputPending ? 0 : idleInterval);
+      }
+    }
+    requestRootPreview = function(){
+      if(!currentPreview() || hasVideo()) return;
+      inputPending = true;
+      if(!busy) schedule(Math.max(120, inputInterval - (performance.now() - lastRequest)));
+    };
+    schedule(850);
+  }
+  $('player').addEventListener('playing', function(){
+    if(!pressing && (rootPreviewTimer || rootPreview)) stopRootPreview();
+  });
+  function stopSnap(){ if(snapTimer){ clearInterval(snapTimer); snapTimer=null; } }
+  function startSnap(){
+    stopSnap();
+    if(!current) return;
+    var q = session ? ('&s='+encodeURIComponent(session)) : '';
+    var tick=function(){
+      $('snapImg').src='/api/snapshot?id='+encodeURIComponent(current)+q+'&_='+Date.now();
+    };
+    tick(); snapTimer=setInterval(tick,450);
+  }
+  // opt.reset：初始化 / 用户手动选择，清掉自动降级状态，别擅自改用户的选择
+  // opt.auto ：监测到「确实全黑」触发的自动降级，登记退避重试（20s→40s→…→5min）
+  function setMode(snap, opt){
+    opt=opt||{};
+    snapMode=snap;
+    stopRootPreview();
+    if(opt.reset){ autoSnapAt=0; snapRetryAt=0; snapTries=0; }
+    if(opt.auto){
+      autoSnapAt=Date.now();
+      snapRetryAt=Date.now()+Math.min(300000, 20000*Math.pow(2,Math.min(snapTries,4)));
+      snapTries++;
+    }
+    blackStreak=0; lastStatFrames=-1; lastStatProgressAt=Date.now();
+    statFramesSeen=false;
+    // playing 决定视频层是否出现：没接设备时不要留一块黑底
+    $('stage').className='stage'+(snap?' snap':'')+(current?' playing':'')+(wallOn?' wallmode':'');
+    $('btnMode').textContent=snap?'画面：快照':'画面：实时';
+    $('modeHint').textContent=snap
+      ? (opt.auto?'自动降级：快照模式 · 稍后自动重试实时':'快照模式（WebView 无 MSE）')
+      : (mseOk()?'实时 H.264 / MSE':'');
+    // 没接设备时：设备墙自己有空态，别再叠一层纯文字提示
+    $('ph').style.display = (current||wallOn) ? 'none' : 'block';
+    if(snap){ resetMux(); startSnap(); }
+    else { stopSnap(); ensureMux(); kickPlay(); }
+  }
+
+  // 同网段时走设备内网地址直连（借 droidVNC-NG 的「别绕公网」思路）：
+  // 命中后视频和触控都不再经过中继/公网，延迟最低。
+  var lanHost=null;
+  function wsUrl(path){
+    var p = lanHost ? 'ws://' : (location.protocol==='https:' ? 'wss://' : 'ws://');
+    var q = session ? ((path.indexOf('?')>=0?'&':'?')+'s='+encodeURIComponent(session)) : '';
+    return p + (lanHost || location.host) + path + q;
+  }
+
+  /**
+   * 同网段直连：目标是「中继服务器」的内网地址，不是设备（设备本身不跑服务）。
+   * 只在本页面本身就是 http 打开时才尝试——https 页面连 ws:// 会被浏览器按
+   * 混合内容拦掉，白费一次探测。
+   */
+  function tryLan(cb){
+    if(lanHost || location.protocol!=='http:') return cb(false);
+    fetch('/api/config', {cache:'no-store'}).then(function(r){ return r.json(); }).then(function(cfg){
+      rtcOn = !!cfg.rtcOn;
+      var list=(cfg && cfg.lan) || [];
+      if(!list.length) return cb(false);
+      var i=0;
+      (function next(){
+        if(i>=list.length) return cb(false);
+        var ip=list[i++];
+        if(ip+':8095' === location.host) return cb(false);   // 已经在内网地址上
+        var done=false, timer=setTimeout(function(){ if(!done){ done=true; next(); } }, 1000);
+        fetch('http://'+ip+':8095/health', {cache:'no-store'})
+          .then(function(r){ if(done) return; done=true; clearTimeout(timer);
+            if(r.ok){ lanHost=ip+':8095'; cb(true); } else next(); })
+          .catch(function(){ if(done) return; done=true; clearTimeout(timer); next(); });
+      })();
+    }).catch(function(){ cb(false); });
+  }
+  function setState(txt, cls){ var e=$('wsState'); e.textContent=txt; e.className='pill '+cls; }
+  function setAccount(u){ account=u; $('acct').textContent = u==='*' ? '运维管理员' : '账号：'+u; }
+  // 视频层要 display:block 才有尺寸；?device= 自动进入时不会走 setMode，
+  // 少了这个就会出现「视频元素 0×0 → 触摸坐标 NaN → 看得到但点不动」。
+  function markPlaying(){
+    var st=$('stage');
+    if(st.className.indexOf('playing') < 0) st.className=(st.className+' playing').replace(/\s+/g,' ').trim();
+  }
+  function setName(t){
+    $('curName').textContent=t;
+    var m=$('mName'); if(m) m.textContent=t;
+  }
+  function isMobile(){ return document.documentElement.classList.contains('mobile'); }
+  function closePanels(){ document.documentElement.classList.remove('drawer','sheet'); }
+
+  var videoFrames=false, videoAttach=0, awaitingAttach=false;
+  var muxReady=false, pendingVideo=[], pendingVideoBytes=0, firstPacketAt=0;
+  function ensureMux(){
+    if(mux) return;
+    var player=$('player');
+    var instance=new JMuxer({ node:player, mode:'video', flushingTime:0, fps:30, debug:false,
+      keepLastFrames:2, readFpsFromTrack:false,
+      onReady:function(){
+        if(mux!==instance) return;
+        muxReady=true;
+        var queued=pendingVideo;
+        pendingVideo=[]; pendingVideoBytes=0;
+        for(var i=0;i<queued.length;i++) submitVideo(instance,queued[i]);
+        kickPlay();
+      }
+    });
+    mux=instance;
+  }
+  function submitVideo(instance, input){
+    try { instance.feed(input); }
+    catch(e) { $('modeHint').textContent='视频封装失败，等待重连'; }
+  }
+  function feedVideo(data){
+    ensureMux();
+    var input={video:data,completeAccessUnit:videoFrames};
+    if(muxReady){ submitVideo(mux,input); return; }
+    if(pendingVideo.length>=64 || pendingVideoBytes+data.length>4*1024*1024){
+      forceReconnect('视频缓冲未就绪');
+      return;
+    }
+    pendingVideo.push(input); pendingVideoBytes+=data.length;
+  }
+  function resetMux(keepPreview){
+    if(!keepPreview) stopRootPreview();
+    lagTarget=0.15; lastStallAt=0;
+    muxReady=false; pendingVideo=[]; pendingVideoBytes=0;
+    if(mux){ try{ mux.destroy(); }catch(e){} mux=null; }
+    try{ $('player').src=''; $('player').load(); }catch(e){}
+  }
+  function send(o){
+    // 控制指令（尤其 touch 的 down/up）丢一条整段手势就失效。
+    // 旧写法只在 dc.send 抛异常时才回落，半开/积压时消息会被静默吞掉。
+    if(dcReady && dc && DC_TYPES[o.t] && dc.readyState==='open'
+       && dc.bufferedAmount < 65536){
+      try{ dc.send(JSON.stringify(o)); return; }catch(e){ /* 落回 WS */ }
+    }
+    if(sock && sock.readyState===1){
+      try{ sock.send(JSON.stringify(o)); }
+      catch(e){ forceReconnect('指令发送失败'); return; }
+      if(requestRootPreview && (o.t==='key' || o.t==='pinch' || o.t==='scroll2' ||
+         (o.t==='touch' && o.a==='up'))) requestRootPreview();
+    }
+  }
+
+  // ---- WebRTC：先靠 ICE 打洞直连，打不通就留在 WS 中继 ----
+  // 打洞成功会让设备停掉中继采集（{t:"relay",on:false}），这样中继只承载指令，
+  // 视频走 P2P，中继压力才真正降下来。
+  var pc=null, rtcActive=false, rtcTimer=null, remoteTrack=null;
+  var reconnectDelay=500, reconnectTries=0, stopSock=false;
+  // 后台/半开连接治理：移动端切后台后 WebSocket 常被冻结成「readyState 仍为 1、
+  // 但底层已死、onclose 不触发」的半开状态，必须主动重建，不能只等 onclose。
+  var reconnectTimer=null, hiddenAt=0, lastRxAt=Date.now(), lastRebuildAt=0, pendingRelayOn=false;
+  // 画质档位：借 scrcpy 的 --video-bit-rate / --max-fps，设备端即时生效
+  var QUALITY={ low:{name:'流畅',kbps:150}, mid:{name:'均衡',kbps:380}, high:{name:'高清',kbps:780} };
+  // 分辨率档位（借 scrcpy --max-size）：按长边上限，设备端重建编码器生效
+  var RES=[1280,1080,720,540];
+  var maxSize=parseInt(localStorage.getItem('padrelay.maxsize')||'1280',10);
+  function resName(v){ return v>=1280?'自动':(v+'p'); }
+  var quality=localStorage.getItem('padrelay.quality') || 'mid';
+  var rtt=0, rttBad=0, autoDowngraded=false;
+  var rtcFrames=-1, rtcStallCount=0, curCaps=[];
+  // 控制指令优先走 WebRTC DataChannel：unordered + 不重传，不跟视频抢 TCP 队头
+  var dc=null, dcReady=false;
+  var rtcOn=false, rtcCfgPromise=null;   // 服务端是否允许 P2P（默认关，见 /api/config）
+  /** 独立读取 P2P 总开关：不依赖 tryLan，https / ?device= 自动进入路径也能生效。
+   *  共享同一个 Promise：配置和 attached 谁先到都不会漏掉那次 startRtc。 */
+  function ensureRtcConfig(){
+    if(rtcOn) return Promise.resolve(true);
+    if(rtcCfgPromise) return rtcCfgPromise;
+    rtcCfgPromise = fetch('/api/config',{cache:'no-store'})
+      .then(function(r){ return r.ok ? r.json() : null; })
+      .then(function(cfg){ rtcOn = !!(cfg && cfg.rtcOn); return rtcOn; })
+      .catch(function(){ rtcCfgPromise=null; return false; });
+    return rtcCfgPromise;
+  }
+  var DC_TYPES={touch:1,key:1,pinch:1,scroll2:1,text:1,clip:1,quality:1};
+
+  function rtcSupported(){ return !!window.RTCPeerConnection; }
+
+  function stopRtc(){
+    rtcActive=false; remoteTrack=null;
+    dcReady=false;
+    try{ if(dc){ dc.close(); } }catch(e){}
+    dc=null;
+    if(rtcTimer){ clearTimeout(rtcTimer); rtcTimer=null; }
+    if(pc){
+      try{ pc.onconnectionstatechange=null; pc.ontrack=null; pc.onicecandidate=null; pc.close(); }catch(e){}
+      pc=null;
+    }
+    try{ if($('player').srcObject) $('player').srcObject=null; }catch(e){}
+  }
+
+  function rtcFallback(reason){
+    // 注意：这里不能用 rtcActive 做守卫——「连上了但没画面」正是 rtcActive=true 的情况。
+    // 5 秒超时那条路径自己会判断 !rtcActive，不需要在这里拦。
+    stopRtc();
+    if(current) send({t:'relay', on:true});
+    if(reason) toast(reason + '，已切回中继（可用，但延迟略高）');
+    resetMux();
+    setMode(snapMode);
+  }
+
+  function startRtc(){
+    // 只有声明 rtc2 的设备才走 P2P：旧包的采集顺序有问题，硬上只会拿到黑帧
+    if(!rtcSupported() || !current || snapMode) return;
+    if(curCaps.indexOf('rtc2') < 0) return;
+    // P2P 默认关闭：被控端把投屏授权交给 WebRTC 后，回落中继时采集重建不回来，
+    // 会出现「连上了但一帧都没有」。服务端 /api/config 的 rtcOn 为真才启用。
+    if(!rtcOn){
+      // App WebView / ?device= 自动进入、以及 https 页面都不走 tryLan，
+      // 若不补读一次开关，rtcOn 会永远停在 false，P2P 永远不会被启用。
+      ensureRtcConfig().then(function(on){ if(on && current && !snapMode) startRtc(); });
+      return;
+    }
+    stopRtc();
+    fetch('/api/rtc',{credentials:'same-origin'})
+      .then(function(r){ return r.ok ? r.json() : {iceServers:[]}; })
+      .then(function(cfg){
+        var conf={ iceServers:(cfg && cfg.iceServers) || [] };
+        pc=new RTCPeerConnection(conf);
+        window.__pc = pc;   // 排障用：控制台里可以直接看 getStats()
+        if(curCaps.indexOf('dc')>=0){
+          try{
+            // 可靠有序：控制指令本来就不该丢包，unordered+maxRetransmits:0
+            // 会让弱网时的 down/up 单独消失，表现为「点了没响应」。
+            dc=pc.createDataChannel('ctl',{ordered:true});
+            dc.onopen=function(){ dcReady=true; };
+            dc.onclose=function(){ dcReady=false; };
+            dc.onerror=function(){ dcReady=false; };
+          }catch(e){ dc=null; }
+        }
+        try{ pc.addTransceiver('video',{direction:'recvonly'}); }catch(e){}
+        pc.ontrack=function(ev){ remoteTrack=ev.track; };
+        pc.onicecandidate=function(ev){
+          if(ev.candidate) send({t:'rtc', a:'candidate',
+            mid:ev.candidate.sdpMid, mline:ev.candidate.sdpMLineIndex, cand:ev.candidate.candidate});
+        };
+        pc.onconnectionstatechange=function(){
+          var st=pc && pc.connectionState;
+          if(st==='connected'){
+            rtcActive=true; rtcFrames=-1; rtcStallCount=0;
+            if(rtcTimer){ clearTimeout(rtcTimer); rtcTimer=null; }
+            resetMux();
+            if(remoteTrack){ $('player').srcObject=new MediaStream([remoteTrack]); kickPlay(); }
+            // 遥控场景要的是"最低延迟"，不是"最平滑"：把接收端抖动缓冲压到 0。
+            // Chrome 两个阶段的 API 都试一遍（旧 playoutDelayHint / 新 jitterBufferTarget）。
+            try{
+              pc.getReceivers().forEach(function(r){
+                try{ r.playoutDelayHint=0; }catch(e){}
+                try{ r.jitterBufferTarget=0; }catch(e){}
+              });
+            }catch(e){}
+            markPlaying();
+            $('stall').classList.remove('on');
+            $('modeHint').textContent='P2P 直连';
+            send({t:'relay', on:false});     // 让设备停掉中继编码，省带宽省电
+            toast('已建立 P2P 直连，视频不再经过中继', 2600);
+          } else if(st==='failed'){ rtcFallback('P2P 连接失败'); }
+        };
+        return pc.createOffer({offerToReceiveVideo:true}).then(function(off){
+          return pc.setLocalDescription(off).then(function(){
+            send({t:'rtc', a:'offer', sdp:off.sdp, ice:conf.iceServers});
+          });
+        });
+      })
+      .catch(function(){ rtcFallback(''); });
+    // 5 秒内没到 connected 视为打洞失败，回到中继，不让用户干等
+    rtcTimer=setTimeout(function(){ if(!rtcActive) rtcFallback('P2P 未连通'); }, 5000);
+  }
+
+  // 手机 WebView / 移动浏览器不一定会自动播放：显式 play()，失败就提示点一下。
+  var needTap=false;
+  function kickPlay(){
+    var v=$('player'); if(!v) return;
+    v.muted=true; v.playsInline=true;
+    try{
+      var pr=v.play();
+      if(pr && pr.catch) pr.catch(function(){ needTap=true; });
+    }catch(e){ needTap=true; }
+  }
+
+  // ---- 低延迟自适应：遥控要的是"贴近实时"，不是"最平滑" ----
+  // lagTarget 是允许的画面滞后目标（秒）。稳态目标 ~0.15s；
+  // 播放器在帧仍持续到达时真卡（waiting），说明这个环境追不动，抬高目标
+  // （每次 +0.1s，上限 0.6s）；稳定 30 秒没有卡顿再逐步压回 0.12s。
+  var lagTarget=0.15, lastStallAt=0, stallCheckTimer=null;
+  function stallBump(){
+    // waiting 常是瞬时的（设备端按读块发帧，块间空洞几十毫秒就补上）。
+    // 300ms 后复核：仍在饿（readyState<3 且帧还在到达）才抬高目标。
+    var v=$('player');
+    if(stallCheckTimer) clearTimeout(stallCheckTimer);
+    stallCheckTimer=setTimeout(function(){
+      stallCheckTimer=null;
+      lastStallAt=Date.now();
+      if(!lastFrameAt || Date.now()-lastFrameAt>2500) return;   // 设备没在产帧：等待是正常静止
+      if(!v || v.readyState>=3 || v.seeking || v.paused) return; // 自己缓过来了：瞬时空洞
+      var lag=-1;
+      try{ if(v.buffered && v.buffered.length) lag=v.buffered.end(v.buffered.length-1)-v.currentTime; }catch(e){}
+      if(lag>=0 && lag < lagTarget+0.15 && lagTarget < 0.5){
+        lagTarget = Math.min(0.5, lagTarget + 0.08);
+      }
+    }, 300);
+  }
+  (function(){
+    var v=$('player');
+    if(v){
+      v.addEventListener('waiting', stallBump);
+      v.addEventListener('stalled', stallBump);
+    }
+  })();
+
+  function devKindOf(d){
+    if(!d) return 'phone';
+    if(String(d.id||'').indexOf('pc-')===0) return 'pc';
+    var w=+d.width||0, h=+d.height||0;
+    if(w>0 && h>0 && (Math.min(w,h)>=1200 || Math.max(w,h)/Math.min(w,h)<1.5)) return 'tablet';
+    return 'phone';
+  }
+  function isLandDevice(d){
+    if(!d) return false;
+    if(devKindOf(d)==='pc') return true;
+    return (+d.width||0) > (+d.height||0) && (+d.height||0) > 0;
+  }
+  function isPcTarget(){
+    return String(current||'').indexOf('pc-')===0 || devKindOf(devById(current))==='pc';
+  }
+
+  function renderDevices(){
+    var box=$('devList');
+    $('devCount').textContent=devices.length?'('+devices.length+')':'';
+    if(!devices.length){
+      box.innerHTML='<div class="empty">此账号下还没有设备<br>在手机 App 或 Windows 客户端里<br>用同一账号启用被控端后自动出现</div>';
+      renderWall();
+      return;
+    }
+    var html='';
+    devices.forEach(function(d){
+      var on=d.online, kind=devKindOf(d), kLbl={pc:'电脑',tablet:'平板',phone:'手机'}[kind];
+      html+='<div class="dev'+(d.id===current?' active':'')+'" data-id="'+esc(d.id)+'">'
+        +'<div class="th'+(on?'':' none')+'"><img alt="" loading="lazy"></div>'
+        +'<div class="txt">'
+        +'<div class="nm"><span class="dot '+(on?'live':'')+'"></span><span class="devname">'+esc(d.name)+'</span>'
+        +'<span class="dev-kind">'+kLbl+'</span>'
+        +'<span class="badge">'+(on?'在线':'离线')+'</span></div>'
+        +'<div class="meta">'+esc(d.id)+' · '+(d.width||'—')+'×'+(d.height||'—')+
+        (d.rooted?' · root':'')+'</div></div></div>';
+    });
+    box.innerHTML=html;
+    renderWall();
+    syncSideThumbs();
+  }
+  // 列表重建会把侧栏 <img> 换成没有 src 的新节点，缩略图会集体变黑。
+  // 已经拉到过的图直接从设备墙卡片上抄一份，不重复抓图。
+  function syncSideThumbs(){
+    var rows=document.querySelectorAll('#devList .dev');
+    for(var i=0;i<rows.length;i++){
+      var id=rows[i].getAttribute('data-id');
+      var wc=document.querySelector('#devWall .wcard[data-id="'+cssq(id)+'"] img');
+      var ti=rows[i].querySelector('.th img');
+      if(wc && ti && wc.getAttribute('src')){
+        ti.src=wc.getAttribute('src');
+        var th=rows[i].querySelector('.th');
+        if(th) th.classList.remove('none');
+      }
+    }
+  }
+  function devById(id){
+    for(var i=0;i<devices.length;i++){ if(devices[i].id===id) return devices[i]; }
+    return null;
+  }
+  function thumbSrc(id){
+    // r=1 让服务端在缓存过期时直接向设备要一张（详见 main.go snapshotFresh）
+    return '/api/snapshot?id='+encodeURIComponent(id)+'&r=1&t='+Date.now();
+  }
+
+  // 设备墙：缩略图卡片网格。签名不变就只更新 active 态，避免闪烁。
+  function renderWall(force){
+    var w=$('devWall'); if(!w) return;
+    var sig=devices.map(function(d){ return d.id+'|'+(d.online?1:0)+'|'+d.name; }).join(';');
+    if(!force && sig===wallSig && w.childNodes.length){
+      var cards=w.querySelectorAll('.wcard');
+      for(var i=0;i<cards.length;i++){
+        cards[i].classList.toggle('active', cards[i].getAttribute('data-id')===current);
+      }
+      return;
+    }
+    wallSig=sig;
+    if(!devices.length){
+      w.innerHTML='<div class="empty">还没有可用的设备<br>在手机 App 里用同一账号启用被控端后<br>这里会自动长出卡片</div>';
+      return;
+    }
+    var h='';
+    devices.forEach(function(d){
+      h+='<div class="wcard none'+(isLandDevice(d)?' land':'')+(d.id===current?' active':'')+'" data-id="'+esc(d.id)+'">'
+        +'<img alt="">'
+        +'<div class="wph"><span class="wpico"></span><span>'+(d.online?'正在取画面…':'设备离线')+'</span></div>'
+        +'<span class="wtag'+(d.online?' live':'')+'"><i></i>'+(d.online?'在线':'离线')+'</span>'
+        +'<span class="wage"></span>'
+        +'<div class="wbar"><span class="wnm">'+esc(d.name)+'</span></div></div>';
+    });
+    w.innerHTML=h;
+    // 重建后旧批次的异步结果会写到已脱离文档的节点上；这里解除 busy，
+    // 让新一轮立刻开始，旧批次靠 isConnected 检查自行退出。
+    thumbBusy=false;
+    loadThumbs();
+  }
+
+  // 串行拉图：服务端在没缓存时要等设备拍一张（最多 1.8s），并发会把设备打满。
+  function loadThumbs(){
+    if(!wallOn || document.visibilityState!=='visible') { scheduleThumbs(); return; }
+    if(thumbBusy) return;
+    var cards=[].slice.call(document.querySelectorAll('#devWall .wcard'));
+    var todo=cards.filter(function(c){
+      var d=devById(c.getAttribute('data-id'));
+      if(!d || !d.online) return false;
+      var im=c.querySelector('img');
+      if(im && im.getAttribute('data-ready')==='1') return false;
+      // 连续失败三次的设备一分钟内不再打扰（抓图失败通常是息屏/后台被冻结）
+      if((+c.dataset.fail||0)>=3 && Date.now()-(+c.dataset.failAt||0)<60000) return false;
+      return true;
+    });
+    if(!todo.length){ scheduleThumbs(); return; }
+    thumbBusy=true;
+    var i=0;
+    (function next(){
+      if(i>=todo.length || !wallOn){ thumbBusy=false; scheduleThumbs(); return; }
+      var card=todo[i++];
+      fetchThumb(card, devById(card.getAttribute('data-id')), function(){
+        setTimeout(next, 60);   // 每张之间留一点间隔，同时给主线程喘息
+      });
+    })();
+  }
+  function fetchThumb(card, d, done){
+    if(!d || !card.isConnected){ done(); return; }
+    var img=card.querySelector('img');
+    if(!img){ done(); return; }
+    var fin=false;
+    var ok=function(){
+      if(fin) return; fin=true; clearTimeout(timer);
+      img.setAttribute('data-ready','1');
+      card.dataset.fail='0';
+      card.classList.remove('none','stale');
+      // 侧栏小图复用同一张，省一次抓图请求
+      var th=document.querySelector('.dev[data-id="'+cssq(d.id)+'"] .th');
+      if(th){ th.classList.remove('none'); var ti=th.querySelector('img'); if(ti) ti.src=img.src; }
+      done();
+    };
+    var fail=function(){
+      if(fin) return; fin=true; clearTimeout(timer);
+      card.dataset.fail=String((+card.dataset.fail||0)+1);
+      card.dataset.failAt=String(Date.now());
+      if(img.getAttribute('data-ready')==='1') card.classList.add('stale');  // 留住旧图，只标记过期
+      else {
+        card.classList.add('none');
+        img.removeAttribute('src');
+        var t=card.querySelector('.wph span:last-child');
+        if(t && d.online) t.textContent='暂无画面，点进去看看';
+      }
+      done();
+    };
+    var timer=setTimeout(fail, 8000);
+    img.onload=ok;
+    img.onerror=fail;
+    img.src=thumbSrc(d.id);
+  }
+  function scheduleThumbs(){
+    if(thumbTimer){ clearTimeout(thumbTimer); thumbTimer=null; }
+    if(!wallOn) return;
+    thumbTimer=setTimeout(function(){ thumbTimer=null; loadThumbs(); }, 8000);
+  }
+  function setWallMode(on){
+    wallOn=!!on;
+    var st=$('stage');
+    if(st) st.classList.toggle('wallmode', wallOn);
+    var w=$('devWall');
+    if(w) w.className='wall'+(wallOn?' on':'');
+    if(wallOn){ renderWall(); loadThumbs(); }
+    else if(thumbTimer){ clearTimeout(thumbTimer); thumbTimer=null; }
+  }
+  function cssq(s){ return String(s||'').replace(/["\\]/g,'\\$&'); }
+  function esc(s){ return String(s||'').replace(/[&<>"]/g,function(c){return {'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c];}); }
+
+  // 统一的断线重连调度：onclose 和 onerror 都可能单独触发，用 reconnectTimer 去重，
+  // 避免同时排两个定时器、建出两条 WS 互相踢。
+  function scheduleReconnect(){
+    if(stopSock || reconnectTimer) return;
+    reconnectTries++;
+    setState('重连中('+reconnectTries+')','');
+    rtcActive=false;
+    var d=reconnectDelay;
+    reconnectDelay=Math.min(reconnectDelay*2, 8000);
+    reconnectTimer=setTimeout(function(){ reconnectTimer=null; connect(); }, d);
+  }
+  var legacyLiveConfigSeen = false;
+  function acceptLegacyVideo(data){
+    if(videoFrames || !legacyRootCapture || curCaps.indexOf('root') < 0) return true;
+    // PadRelay's root capture reads 16 KiB at a time. The relay's cached IDR may
+    // contain only the first fragment and is rebuilt with four-byte start codes.
+    if(data.length > 16384) return false;
+    if(legacyLiveConfigSeen) return true;
+    // The legacy adapter in this mode starts with a three-byte SPS start code.
+    legacyLiveConfigSeen = data.length >= 4 && data[0] === 0 && data[1] === 0 &&
+      data[2] === 1 && (data[3] & 31) === 7;
+    return legacyLiveConfigSeen;
+  }
+
+  function connect(){
+    // 主动重建时必须摘掉旧回调：close() 会触发 onclose，否则会多排一次重连。
+    if(sock){ try{ sock.onclose=null; sock.onerror=null; sock.onmessage=null; sock.onopen=null;
+                    sock.close(); }catch(e){} sock=null; }
+    resetMux();
+    sock=new WebSocket(wsUrl('/ws/control'));
+    sock.binaryType='arraybuffer';
+    setState('连接中','');
+    sock.onopen=function(){
+      reconnectDelay=500; reconnectTries=0; lastRxAt=Date.now();
+      setState('已连接','on'); send({t:'devices'});
+      if(current) sendAttach(current);
+      else if(autoDev){ current=autoDev; sendAttach(autoDev); }
+      if(current){ attachAt=Date.now(); lastFrameAt=0; setWallMode(false); }
+    };
+    sock.onclose=function(){ scheduleReconnect(); };
+    sock.onerror=function(){ setState('连接失败','off'); scheduleReconnect(); };
+    sock.onmessage=function(ev){
+      lastRxAt=Date.now();   // 半开看门狗：任何服务端消息都算链路活着
+      if(typeof ev.data!=='string'){
+        if(awaitingAttach || !current) return;
+        var b=new Uint8Array(ev.data);
+        if(!acceptLegacyVideo(b)) return;
+        var now=Date.now();
+        frames++; bytes+=b.length; lastFrameAt=now;
+        totalFrames++; totalBytes+=b.length;
+        if(firstNalType<0){
+          // 记下第一帧的 NAL 类型：5=IDR、7=SPS、1=普通 P 帧（首帧是 P 帧就解不出来）
+          for(var i=0;i<Math.min(b.length-4,64);i++){
+            if(b[i]===0&&b[i+1]===0&&b[i+2]===0&&b[i+3]===1){ firstNalType=b[i+4]&0x1f; break; }
+          }
+        }
+        $('stall').classList.remove('on');
+        if(!snapMode && !rtcActive){
+          if(!firstPacketAt){
+            firstPacketAt=performance.now();
+            var started=videoAttach, received=firstPacketAt, player=$('player');
+            if(player.requestVideoFrameCallback){
+              player.requestVideoFrameCallback(function(at){
+                if(videoAttach===started && !awaitingAttach){
+                  $('stFps').title='首包 '+Math.round(received-started)+' ms · 首帧 '+Math.round(at-started)+' ms';
+                }
+              });
+            }
+          }
+          feedVideo(b);
+          if($('player').paused) kickPlay();
+        }
+        return;
+      }
+      var m; try{ m=JSON.parse(ev.data); }catch(e){ return; }
+      if(m.t==='devices'){ devices=m.list||[]; if(m.account) setAccount(m.account); renderDevices(); }
+      else if(m.t==='clip' && m.a==='value'){
+        var txt=m.text||'';
+        if(!txt){ toast('设备剪贴板为空'); }
+        else if(navigator.clipboard && navigator.clipboard.writeText){
+          navigator.clipboard.writeText(txt).then(function(){ toast('已复制设备剪贴板：'+txt.slice(0,40)); })
+            .catch(function(){ prompt('请手动复制：', txt); });
+        } else { prompt('请手动复制：', txt); }
+      }
+      else if(m.t==='pong'){
+        if(m.ts) rtt=Date.now()-m.ts;   // 展示统一放到 monitor：延迟=网络 + 画面滞后=缓冲
+      }
+      else if(m.t==='rtc'){
+        if(!pc) return;
+        if(m.a==='answer' && m.sdp){ try{ pc.setRemoteDescription({type:'answer', sdp:m.sdp}); }catch(e){} }
+        else if(m.a==='candidate' && m.cand){
+          try{ pc.addIceCandidate({candidate:m.cand, sdpMid:m.mid, sdpMLineIndex:m.mline}); }catch(e){}
+        }
+      }
+      else if(m.t==='video-reset'){
+        if(videoFrames && !awaitingAttach && !snapMode && !rtcActive) resetMux(true);
+      }
+      else if(m.t==='attached'){
+        videoFrames=m.videoFrames===true; awaitingAttach=false;
+        current=m.device; devW=m.width||0; devH=m.height||0;
+        curCaps=(m.caps||[]);
+        markPlaying();
+        // 重建前若设备停在 P2P 模式（中继采集已关），必须等 attach 完成再恢复中继，
+        // 太早发 relay 会因服务端 st.device 还没绑定而被丢掉。
+        if(pendingRelayOn){ pendingRelayOn=false; send({t:'relay',on:true}); }
+        if(!m.qualityQueued) send({t:'quality',level:quality,max:maxSize});
+        startRtc();   // 等 attached 拿到 caps 再决定走不走 P2P
+        setName(current); $('stDev').textContent='设备 '+current+(m.rooted?' (root)':'');
+        $('stRes').textContent='分辨率 '+devW+'×'+devH;
+        $('ph').style.display='none'; renderDevices();
+        if(snapMode) startSnap();
+        else startRootPreview();
+      }
+      else if(m.t==='error'){ $('stDev').textContent='错误：'+(m.msg||'服务端返回错误'); }
+    };
+  }
+
+  // 强制重建整条控制链路：切后台回前台、bfcache 恢复、网络切换、半开连接。
+  // 移动端冻结 WS 后常常不触发 onclose，只等重连调度会一直卡在「已连接」的假象里，
+  // 触控指令则被 send() 静默写进死连接 —— 这就是「断了还操控不了」的根因。
+  function forceReconnect(reason){
+    if(stopSock) return;
+    // visibilitychange / pageshow / focus 可能连发，1.5 秒内只重建一次
+    if(Date.now()-lastRebuildAt < 1500) return;
+    lastRebuildAt=Date.now();
+    clearTimeout(reconnectTimer); reconnectTimer=null;
+    reconnectDelay=500; reconnectTries=0;
+    if(rtcActive) pendingRelayOn=true;   // 设备端曾停掉中继采集，重建后要恢复
+    stopRtc();
+    if(sock){ try{ sock.onclose=null; sock.onerror=null; sock.onmessage=null; sock.onopen=null;
+                   sock.close(); }catch(e){} sock=null; }
+    // 后台期间 MSE 里堆的是带旧时间戳的帧，不清掉回来会卡住/割裂
+    resetMux();
+    attachAt=Date.now(); lastFrameAt=0; lastRxAt=Date.now();
+    totalFrames=0; totalBytes=0; firstNalType=-1; blackStreak=0;
+    $('stall').classList.remove('on');
+    setState((reason||'重连中')+'…','');
+    connect();
+    setTimeout(kickPlay, 200);   // 浏览器常在后台暂停 video，回来要显式 play()
+  }
+
+  function sendAttach(id){
+    legacyLiveConfigSeen=false;
+    awaitingAttach=true; videoFrames=false; videoAttach=performance.now(); firstPacketAt=0;
+    send({t:'attach', device:id, level:quality, max:maxSize});
+  }
+  function attach(id){
+    var dev=null;
+    for(var i=0;i<devices.length;i++){ if(devices[i].id===id) dev=devices[i]; }
+    tryLan(function(ok){
+      if(ok){ toast('已切到局域网直连（'+lanHost+'）', 2600); connect(); }
+    });
+    if(current && current!==id) send({t:'detach',device:current});
+    current=id; resetMux(); if(typeof resetInteractiveState==='function') resetInteractiveState(true);
+    attachAt=Date.now(); lastFrameAt=0;
+    totalFrames=0; totalBytes=0; firstNalType=-1; blackStreak=0;
+    $('stall').classList.remove('on');
+    $('ph').style.display='none';
+    setWallMode(false);   // 进画面就把设备墙收起来，同时停掉缩略图轮询
+    // 换设备时顺手重试实时：上一次降级可能只是那台设备的瞬时黑屏。
+    // 用户手动选的快照模式则保持不动。
+    if(autoSnapAt>0 && mseOk()) setMode(false);
+    else setMode(snapMode,{reset:true});
+    sendAttach(id);
+    renderDevices();
+    closePanels();
+  }
+  function detach(){
+    if(current) send({t:'detach',device:current});
+    if(typeof resetInteractiveState==='function') resetInteractiveState(false);
+    current=''; stopRtc(); resetMux(); stopSnap();
+    // 回到设备墙后，底部还挂着上一台的分辨率/帧率会让人以为还在连着
+    $('stRes').textContent='分辨率 —'; $('stFps').textContent='帧率 —';
+    $('stRate').textContent='码率 —'; $('stRtt').textContent='延迟 —';
+    $('stDev').textContent='设备 —';
+    $('stall').classList.remove('on');
+    setName('未选择设备'); renderDevices();
+    setWallMode(true);    // 先打开设备墙，setMode 里据此隐藏那层纯文字空态
+    setMode(snapMode,{reset:true});
+  }
+
+  // =========================================================================
+  // 画面坐标换算 + 本地放大缩小/平移 + 多指手势 + 鼠标操作盘 + 屏幕虚拟键盘
+  // =========================================================================
+  var viewZoom = 1, panX = 0, panY = 0, panLock = false, hudPinned = false;
+  var pinchTarget = localStorage.getItem('padrelay.pinchTarget') || 'local'; // 'local' | 'remote'
+  var pointerMode = localStorage.getItem('padrelay.pointerMode') || 'direct'; // 'direct' | 'trackpad'
+  var curX = 0.5, curY = 0.5, dragLocked = false, padOpen = false, vkbdOpen = false, keyPassthrough = false;
+
+  function viewSize(){
+    var e=viewEl();
+    if(e.tagName==='VIDEO') return {w:e.videoWidth||0, h:e.videoHeight||0};
+    return {w:e.naturalWidth||0, h:e.naturalHeight||0};
+  }
+  // 计算当前视频/快照在屏幕上的真实绘制矩形（自动适配缩放、平移、黑边与铺满裁切）
+  function drawnRect(){
+    var r=viewEl().getBoundingClientRect();
+    if(!r.width || !r.height) return null;
+    var s=viewSize();
+    if(s.w>0 && s.h>0){
+      var fill = isMobile() && isFill();
+      var k = fill ? Math.max(r.width/s.w, r.height/s.h) : Math.min(r.width/s.w, r.height/s.h);
+      var dw=s.w*k, dh=s.h*k;
+      return { left:r.left+(r.width-dw)/2, top:r.top+(r.height-dh)/2, width:dw, height:dh };
+    }
+    return { left:r.left, top:r.top, width:r.width, height:r.height };
+  }
+  function coordsClient(clientX, clientY){
+    var d=drawnRect();
+    if(!d || !d.width || !d.height) return null;
+    var x=(clientX-d.left)/d.width, y=(clientY-d.top)/d.height;
+    return { x:Math.max(0,Math.min(1,x)), y:Math.max(0,Math.min(1,y)) };
+  }
+  function coords(ev){ return coordsClient(ev.clientX, ev.clientY); }
+
+  function clampPan(){
+    if(viewZoom <= 1.001){ viewZoom=1; panX=0; panY=0; panLock=false; return; }
+    var st=$('stage').getBoundingClientRect();
+    var maxX = Math.max(0, st.width * (viewZoom - 1) / 2);
+    var maxY = Math.max(0, st.height * (viewZoom - 1) / 2);
+    panX = Math.max(-maxX, Math.min(maxX, panX));
+    panY = Math.max(-maxY, Math.min(maxY, panY));
+  }
+  function syncCursorDOM(){
+    var cur=$('vCursor');
+    var show = !!current && !wallOn && (pointerMode==='trackpad' || padOpen);
+    cur.classList.toggle('on', show);
+    cur.classList.toggle('drag', dragLocked);
+    if(!show) return;
+    var d=drawnRect(), st=$('stage').getBoundingClientRect();
+    if(!d || !st.width) return;
+    var px = d.left - st.left + curX * d.width;
+    var py = d.top - st.top + curY * d.height;
+    cur.style.left = px.toFixed(1) + 'px';
+    cur.style.top = py.toFixed(1) + 'px';
+  }
+  function pulseCursor(){
+    var cur=$('vCursor');
+    cur.classList.remove('pulse');
+    void cur.offsetWidth;
+    cur.classList.add('pulse');
+    setTimeout(function(){ cur.classList.remove('pulse'); }, 220);
+  }
+  function applyZoomTransform(){
+    clampPan();
+    var z=$('zoomLayer');
+    z.style.transform = viewZoom===1 ? '' : ('translate('+panX.toFixed(1)+'px,'+panY.toFixed(1)+'px) scale('+viewZoom.toFixed(3)+')');
+    var pct = Math.round(viewZoom*100)+'%';
+    $('btnZoomReset').textContent = pct;
+    $('hudZoomLbl').textContent = pct;
+    $('btnZoomReset').classList.toggle('on', viewZoom>1.01);
+    $('hudPanLock').classList.toggle('on', panLock);
+    var showHud = !!current && !wallOn && (viewZoom>1.01 || hudPinned);
+    $('zoomHud').classList.toggle('on', showHud);
+    $('btnDockZoom').classList.toggle('on', showHud || viewZoom>1.01);
+    requestAnimationFrame(syncCursorDOM);
+  }
+  function setZoom(nextZoom, anchorX, anchorY){
+    var z = Math.max(1, Math.min(4, nextZoom));
+    if(Math.abs(z - 1) < 0.03) z = 1;
+    var st = $('stage').getBoundingClientRect();
+    if(st.width && st.height && anchorX!==undefined && anchorY!==undefined && viewZoom!==z){
+      var cx = anchorX - (st.left + st.width/2);
+      var cy = anchorY - (st.top + st.height/2);
+      var ratio = z / viewZoom;
+      panX = cx - (cx - panX) * ratio;
+      panY = cy - (cy - panY) * ratio;
+    }
+    viewZoom = z;
+    applyZoomTransform();
+  }
+  function updatePinchModeUI(){
+    var remote = pinchTarget === 'remote';
+    $('btnPinchMode').textContent = remote ? '双指：远端捏合' : '双指：本地缩放';
+    $('btnPinchMode').classList.toggle('on', remote);
+  }
+  function setPointerMode(mode, quiet){
+    pointerMode = mode === 'trackpad' ? 'trackpad' : 'direct';
+    try{ localStorage.setItem('padrelay.pointerMode', pointerMode); }catch(e){}
+    $('mpModePad').classList.toggle('on', pointerMode==='trackpad');
+    $('mpModeDirect').classList.toggle('on', pointerMode==='direct');
+    if(dragLocked && pointerMode==='direct') setDragLock(false);
+    syncCursorDOM();
+    if(!quiet) toast(pointerMode==='trackpad' ? '触控板模式：单指滑动移光标，轻点点击，双指右键/滚轮' : '直触模式：点哪里就点设备哪里', 2400);
+  }
+  function setDragLock(on){
+    if(!current) on = false;
+    if(dragLocked === on) return;
+    dragLocked = on;
+    $('mpDragLock').classList.toggle('on', dragLocked);
+    if(dragLocked){
+      send({t:'touch', a:'down', x:curX, y:curY, b:0});
+      toast('已按住左键：滑动触控板即可拖窗口或选文字，再点释放', 2500);
+    } else if(current){
+      send({t:'touch', a:'up', x:curX, y:curY, b:0});
+    }
+    syncCursorDOM();
+  }
+  function toggleMousePad(force){
+    padOpen = typeof force==='boolean' ? force : !padOpen;
+    $('mousePad').classList.toggle('on', padOpen);
+    $('btnMousePad').classList.toggle('on', padOpen);
+    $('btnDockMouse').classList.toggle('on', padOpen);
+    if(padOpen && pointerMode!=='trackpad') setPointerMode('trackpad', true);
+    syncCursorDOM();
+  }
+  function toggleVkbd(force, focusInput){
+    vkbdOpen = typeof force==='boolean' ? force : !vkbdOpen;
+    $('vkbd').classList.toggle('on', vkbdOpen);
+    $('btnVkbd').classList.toggle('on', vkbdOpen);
+    $('btnDockKbd').classList.toggle('on', vkbdOpen);
+    if(vkbdOpen && focusInput) setTimeout(function(){ $('vkText').focus(); }, 40);
+    setTimeout(syncCursorDOM, 60);
+  }
+  function resetInteractiveState(onAttach){
+    if(dragLocked) setDragLock(false);
+    viewZoom=1; panX=0; panY=0; panLock=false; hudPinned=false;
+    curX=0.5; curY=0.5;
+    applyZoomTransform();
+    if(onAttach && isMobile() && isPcTarget() && !localStorage.getItem('padrelay.pointerMode')){
+      setPointerMode('trackpad', true);
+    }
+    syncCursorDOM();
+  }
+  window.addEventListener('resize', function(){ applyZoomTransform(); });
+
+  // 相对移动虚拟光标（带温和指针加速度，既能精准点小按钮又能一划跨屏）
+  var lastHoverSent = -Infinity, hoverTimer = null;
+  function flushHover(){
+    clearTimeout(hoverTimer); hoverTimer = null;
+    if(!current) return;
+    if(dragLocked || isPcTarget()){
+      send({t:'touch', a:'move', x:curX, y:curY, b:0});
+      lastHoverSent = performance.now();
+    }
+  }
+  function moveVirtualCursor(dxPx, dyPx, areaW, areaH){
+    var speed = Math.hypot(dxPx, dyPx);
+    var gain = 1.15 + Math.min(1.6, speed / 26);
+    var baseW = Math.max(180, areaW || 260), baseH = Math.max(130, areaH || 180);
+    curX = Math.max(0, Math.min(1, curX + (dxPx * gain) / baseW));
+    curY = Math.max(0, Math.min(1, curY + (dyPx * gain) / baseH));
+    syncCursorDOM();
+    if(dragLocked || isPcTarget()){
+      var wait = 24 - (performance.now() - lastHoverSent);
+      if(wait <= 0) flushHover();
+      else if(!hoverTimer) hoverTimer = setTimeout(flushHover, wait);
+    }
+  }
+  function clickAtCursor(button, dbl){
+    if(!current) return;
+    if(dragLocked && button===0 && !dbl){ setDragLock(false); return; }
+    pulseCursor();
+    send({t:'touch', a: dbl ? 'dblclick' : 'click', x:curX, y:curY, b:button||0});
+  }
+  function sendRemotePinch(zoomIn, cx, cy){
+    if(!current) return;
+    var x = cx!==undefined ? cx : curX, y = cy!==undefined ? cy : curY;
+    send({t:'pinch', x:x, y:y, d1:240, d2: zoomIn ? 380 : 140, a:0});
+  }
+
+  // ---- 主画面多指与鼠标手势引擎（1指点击/拖拽/触控板，2指右键/滚轮/缩放，3指平移/中键） ----
+  (function bindStageInput(){
+    var stage = $('zoomLayer');
+    var pts = {}; // pointerId -> {x, y, x0, y0, c, c0, maxMove}
+    var gMode = 'none'; // 'none' | 'mouse' | 'pending1' | 'drag1' | 'pad1' | 'padDrag1' | 'two' | 'twoScroll' | 'twoPinch' | 'three'
+    var downTimer = null, primaryId = null, activeBtn = 0;
+    var lastMove = null, moveTimer = null, sentMoveAt = -Infinity;
+    var twoStart = null, threeStart = null, lastTapAt = 0, lastTapX = 0, lastTapY = 0;
+    var scrollAccX = 0, scrollAccY = 0, lastScrollSent = -Infinity;
+
+    $('stage').addEventListener('contextmenu', function(ev){
+      if(current && !wallOn) ev.preventDefault();
+    });
+
+    // 桌面鼠标滚轮：Alt+滚轮缩放本地视图；普通滚轮发往远端设备（Ctrl+滚轮触发远端缩放）
+    $('stage').addEventListener('wheel', function(ev){
+      if(!current || wallOn) return;
+      if(ev.target && ev.target.closest && ev.target.closest('#mousePad,#zoomHud')) return;
+      ev.preventDefault();
+      if(ev.altKey){
+        setZoom(viewZoom * (ev.deltaY < 0 ? 1.15 : 0.87), ev.clientX, ev.clientY);
+        return;
+      }
+      var c = coords(ev) || {x:curX, y:curY};
+      if(ev.ctrlKey){
+        sendRemotePinch(ev.deltaY < 0, c.x, c.y);
+        return;
+      }
+      send({t:'scroll2', x:c.x, y:c.y, dx:Math.round(-ev.deltaX*1.2), dy:Math.round(-ev.deltaY*1.2)});
+    }, {passive:false});
+
+    function clearPendingDown(sendCancel){
+      if(downTimer){ clearTimeout(downTimer); downTimer = null; }
+      if(moveTimer){ clearTimeout(moveTimer); moveTimer = null; }
+      lastMove = null;
+      if(pressing){
+        pressing = false;
+        if(sendCancel && current){
+          var p = primaryId!==null && pts[primaryId] ? pts[primaryId].c : {x:curX,y:curY};
+          send({t:'touch', a: isPcTarget() ? 'cancel' : 'up', x:p.x, y:p.y, b:activeBtn});
+        }
+      }
+    }
+    function flushDirectMove(){
+      clearTimeout(moveTimer); moveTimer = null;
+      if(pressing && lastMove && current){
+        send({t:'touch', a:'move', x:lastMove.x, y:lastMove.y, b:activeBtn});
+        sentMoveAt = performance.now();
+      }
+      lastMove = null;
+    }
+    function commitDirectDown(pt){
+      clearTimeout(downTimer); downTimer = null;
+      if(!pt || !current) return;
+      gMode = 'drag1';
+      pressing = true;
+      send({t:'touch', a:'down', x:pt.c0.x, y:pt.c0.y, b:activeBtn});
+      if(pt.c.x !== pt.c0.x || pt.c.y !== pt.c0.y){
+        send({t:'touch', a:'move', x:pt.c.x, y:pt.c.y, b:activeBtn});
+        sentMoveAt = performance.now();
+      }
+    }
+    function emitScrollDelta(cx, cy, dxNorm, dyNorm){
+      scrollAccX += dxNorm * 1280;
+      scrollAccY += dyNorm * 1280;
+      var minInterval = isPcTarget() ? 32 : 220;
+      var minMag = isPcTarget() ? 10 : 52;
+      var now = performance.now();
+      if(now - lastScrollSent < minInterval) return;
+      if(Math.abs(scrollAccX) < minMag && Math.abs(scrollAccY) < minMag) return;
+      send({t:'scroll2', x:cx, y:cy, dx:Math.round(scrollAccX), dy:Math.round(scrollAccY)});
+      scrollAccX = 0; scrollAccY = 0; lastScrollSent = now;
+    }
+
+    stage.addEventListener('pointerdown', function(ev){
+      if(!current || wallOn) return;
+      ev.preventDefault();
+      try{ stage.setPointerCapture(ev.pointerId); }catch(e){}
+      var c = coords(ev) || {x:curX, y:curY};
+
+      // 物理鼠标：立即派发左/中/右键，无需多指消歧延迟
+      if(ev.pointerType === 'mouse'){
+        if(panLock && viewZoom > 1){
+          pts[ev.pointerId] = {x:ev.clientX, y:ev.clientY, x0:ev.clientX, y0:ev.clientY, c:c, c0:c, maxMove:0};
+          gMode = 'pan1'; primaryId = ev.pointerId;
+          return;
+        }
+        activeBtn = ev.button===2 ? 2 : (ev.button===1 ? 1 : 0);
+        pts[ev.pointerId] = {x:ev.clientX, y:ev.clientY, x0:ev.clientX, y0:ev.clientY, c:c, c0:c, maxMove:0};
+        gMode = 'mouse'; primaryId = ev.pointerId; pressing = true;
+        curX = c.x; curY = c.y;
+        send({t:'touch', a:'down', x:c.x, y:c.y, b:activeBtn});
+        return;
+      }
+
+      pts[ev.pointerId] = {x:ev.clientX, y:ev.clientY, x0:ev.clientX, y0:ev.clientY, c:c, c0:c, maxMove:0};
+      var ids = Object.keys(pts);
+
+      if(ids.length === 1){
+        primaryId = ev.pointerId; activeBtn = 0;
+        if(panLock && viewZoom > 1){
+          gMode = 'pan1';
+          return;
+        }
+        if(pointerMode === 'trackpad'){
+          var now = performance.now();
+          if(now - lastTapAt < 280 && Math.hypot(ev.clientX - lastTapX, ev.clientY - lastTapY) < 28){
+            // 轻点两下第二下按住拖动 = 触控板左键拖拽
+            gMode = 'padDrag1'; pressing = true;
+            send({t:'touch', a:'down', x:curX, y:curY, b:0});
+          } else {
+            gMode = 'pad1';
+          }
+          return;
+        }
+        // 直触模式：缓冲 45ms 以消歧双指/三指手势，杜绝捏合或滚动前误触远端屏幕
+        gMode = 'pending1';
+        downTimer = setTimeout(function(){
+          if(gMode === 'pending1' && pts[primaryId]) commitDirectDown(pts[primaryId]);
+        }, 45);
+      } else if(ids.length === 2){
+        clearPendingDown(true);
+        var a = pts[ids[0]], b = pts[ids[1]];
+        twoStart = {
+          t0: performance.now(),
+          d0: Math.hypot(a.x - b.x, a.y - b.y),
+          dLast: Math.hypot(a.x - b.x, a.y - b.y),
+          mx: (a.x + b.x)/2, my: (a.y + b.y)/2,
+          cx: (a.c.x + b.c.x)/2, cy: (a.c.y + b.c.y)/2,
+          n1: a.c, n2: b.c,
+          zoom0: viewZoom,
+          ang: Math.atan2(b.c.y - a.c.y, b.c.x - a.c.x) * 180 / Math.PI
+        };
+        scrollAccX = 0; scrollAccY = 0;
+        gMode = 'two';
+      } else if(ids.length >= 3){
+        clearPendingDown(true);
+        var p0 = pts[ids[0]], p1 = pts[ids[1]], p2 = pts[ids[2]];
+        threeStart = {
+          t0: performance.now(),
+          mx: (p0.x + p1.x + p2.x)/3, my: (p0.y + p1.y + p2.y)/3,
+          moved: 0
+        };
+        gMode = 'three';
+      }
+    });
+
+    stage.addEventListener('pointermove', function(ev){
+      if(!current || wallOn) return;
+      // 桌面物理鼠标悬停移动（无需按下按键即可移动远程 PC 光标）
+      if(ev.pointerType === 'mouse' && !pts[ev.pointerId]){
+        if(!pressing && isPcTarget()){
+          var hc = coords(ev);
+          if(hc){
+            curX = hc.x; curY = hc.y;
+            var waitH = 28 - (performance.now() - lastHoverSent);
+            if(waitH <= 0) flushHover();
+            else if(!hoverTimer) hoverTimer = setTimeout(flushHover, waitH);
+          }
+        }
+        return;
+      }
+      var pt = pts[ev.pointerId];
+      if(!pt) return;
+      ev.preventDefault();
+      var dx = ev.clientX - pt.x, dy = ev.clientY - pt.y;
+      pt.x = ev.clientX; pt.y = ev.clientY;
+      pt.maxMove = Math.max(pt.maxMove, Math.hypot(pt.x - pt.x0, pt.y - pt.y0));
+      var c = coords(ev);
+      if(c) pt.c = c;
+
+      var ids = Object.keys(pts);
+      if(gMode === 'pan1'){
+        panX += dx; panY += dy; applyZoomTransform();
+        return;
+      }
+      if(gMode === 'three' && ids.length >= 3){
+        var q0 = pts[ids[0]], q1 = pts[ids[1]], q2 = pts[ids[2]];
+        var mx3 = (q0.x + q1.x + q2.x)/3, my3 = (q0.y + q1.y + q2.y)/3;
+        var d3x = mx3 - threeStart.mx, d3y = my3 - threeStart.my;
+        threeStart.mx = mx3; threeStart.my = my3;
+        threeStart.moved += Math.hypot(d3x, d3y);
+        if(viewZoom > 1){
+          panX += d3x; panY += d3y; applyZoomTransform();
+        }
+        return;
+      }
+      if((gMode === 'two' || gMode === 'twoScroll' || gMode === 'twoPinch') && ids.length >= 2){
+        var a = pts[ids[0]], b = pts[ids[1]];
+        var distPx = Math.hypot(a.x - b.x, a.y - b.y);
+        var mx = (a.x + b.x)/2, my = (a.y + b.y)/2;
+        var dMidX = mx - twoStart.mx, dMidY = my - twoStart.my;
+        var pinchDelta = Math.abs(distPx - twoStart.d0);
+        var panTravel = Math.hypot(mx - (a.x0+b.x0)/2, my - (a.y0+b.y0)/2);
+
+        if(gMode === 'two'){
+          if(pinchDelta > 24 && pinchDelta > panTravel * 0.75) gMode = 'twoPinch';
+          else if(panTravel > 12) gMode = 'twoScroll';
+        }
+        if(gMode === 'twoPinch'){
+          if(pinchTarget === 'local' && twoStart.d0 > 12){
+            panX += dMidX; panY += dMidY;
+            setZoom(twoStart.zoom0 * (distPx / twoStart.d0), mx, my);
+          }
+          twoStart.dLast = distPx;
+        } else if(gMode === 'twoScroll'){
+          var stR = $('stage').getBoundingClientRect();
+          var cxN = pointerMode==='trackpad' ? curX : twoStart.cx;
+          var cyN = pointerMode==='trackpad' ? curY : twoStart.cy;
+          emitScrollDelta(cxN, cyN, dMidX / Math.max(240, stR.width), dMidY / Math.max(240, stR.height));
+        }
+        twoStart.mx = mx; twoStart.my = my;
+        twoStart.n1 = a.c; twoStart.n2 = b.c;
+        return;
+      }
+      if(gMode === 'pad1' || gMode === 'padDrag1'){
+        var stRect = $('stage').getBoundingClientRect();
+        moveVirtualCursor(dx, dy, stRect.width * 0.55, stRect.height * 0.55);
+        return;
+      }
+      if(gMode === 'pending1'){
+        if(pt.maxMove > 7) commitDirectDown(pt);
+        return;
+      }
+      if((gMode === 'drag1' || gMode === 'mouse') && pressing && c){
+        curX = c.x; curY = c.y;
+        lastMove = c;
+        if(moveTimer !== null) return;
+        var wait = 16 - (performance.now() - sentMoveAt);
+        if(wait <= 0) flushDirectMove();
+        else moveTimer = setTimeout(flushDirectMove, wait);
+      }
+    });
+
+    function finishPointer(ev){
+      var pt = pts[ev.pointerId];
+      if(!pt) return;
+      var c = (ev.type==='pointercancel' ? null : coords(ev)) || pt.c;
+      delete pts[ev.pointerId];
+      var remaining = Object.keys(pts).length;
+
+      if(gMode === 'three'){
+        if(remaining === 0){
+          if(ev.type !== 'pointercancel' && performance.now() - threeStart.t0 < 270 && threeStart.moved < 24){
+            if(isPcTarget()){
+              var tx3 = pointerMode==='trackpad' ? curX : pt.c.x;
+              var ty3 = pointerMode==='trackpad' ? curY : pt.c.y;
+              send({t:'touch', a:'click', x:tx3, y:ty3, b:1});
+              toast('三指轻点：鼠标中键', 1600);
+            } else {
+              send({t:'key', k:'recents'});
+            }
+          }
+          gMode = 'none';
+        }
+        return;
+      }
+
+      if(gMode === 'two' || gMode === 'twoScroll' || gMode === 'twoPinch'){
+        if(remaining === 0){
+          var elapsed = performance.now() - twoStart.t0;
+          if(ev.type !== 'pointercancel' && gMode === 'two' && elapsed < 260 && pt.maxMove < 18){
+            // 双指轻点 → PC 右键 / Android 返回
+            if(isPcTarget()){
+              var rx = pointerMode==='trackpad' ? curX : twoStart.cx;
+              var ry = pointerMode==='trackpad' ? curY : twoStart.cy;
+              pulseCursor();
+              send({t:'touch', a:'click', x:rx, y:ry, b:2});
+              toast('双指轻点：鼠标右键', 1500);
+            } else {
+              send({t:'key', k:'back'});
+              toast('双指轻点：返回', 1400);
+            }
+          } else if(gMode === 'twoPinch' && pinchTarget === 'remote' && twoStart.d0 > 12){
+            var ratio = twoStart.dLast / twoStart.d0;
+            if(Math.abs(ratio - 1) > 0.1){
+              send({t:'pinch', x:twoStart.cx, y:twoStart.cy,
+                    d1:240, d2:Math.max(60, Math.min(960, Math.round(240 * ratio))),
+                    a:Math.round(twoStart.ang)});
+            }
+          } else if(gMode === 'twoScroll' && (Math.abs(scrollAccX) > 18 || Math.abs(scrollAccY) > 18)){
+            send({t:'scroll2', x:twoStart.cx, y:twoStart.cy, dx:Math.round(scrollAccX), dy:Math.round(scrollAccY)});
+            scrollAccX = 0; scrollAccY = 0;
+          }
+          gMode = 'none'; twoStart = null;
+        }
+        return;
+      }
+
+      if(gMode === 'pan1'){ gMode = 'none'; return; }
+
+      if(gMode === 'pad1'){
+        if(ev.type !== 'pointercancel' && pt.maxMove < 10){
+          var now = performance.now();
+          var isDbl = (now - lastTapAt < 280) && Math.hypot(pt.x0 - lastTapX, pt.y0 - lastTapY) < 28;
+          clickAtCursor(0, isDbl);
+          lastTapAt = isDbl ? 0 : now;
+          lastTapX = pt.x0; lastTapY = pt.y0;
+        }
+        gMode = 'none';
+        return;
+      }
+      if(gMode === 'padDrag1'){
+        pressing = false; gMode = 'none';
+        send({t:'touch', a:'up', x:curX, y:curY, b:0});
+        return;
+      }
+
+      if(gMode === 'pending1'){
+        clearTimeout(downTimer); downTimer = null; gMode = 'none';
+        if(ev.type !== 'pointercancel' && c){
+          curX = c.x; curY = c.y;
+          send({t:'touch', a:'down', x:pt.c0.x, y:pt.c0.y, b:0});
+          send({t:'touch', a:'up', x:c.x, y:c.y, b:0});
+        }
+        if(rootPreview && $('player').readyState >= 2) stopRootPreview();
+        return;
+      }
+
+      if(gMode === 'drag1' || gMode === 'mouse'){
+        flushDirectMove();
+        pressing = false; gMode = 'none';
+        if(c) send({t:'touch', a:'up', x:c.x, y:c.y, b:activeBtn});
+        if(rootPreview && $('player').readyState >= 2) stopRootPreview();
+      }
+    }
+    stage.addEventListener('pointerup', finishPointer);
+    stage.addEventListener('pointercancel', finishPointer);
+  })();
+
+  // ---- 悬浮鼠标操作盘（拖动定位、触控板区、独立滚轮条、左右中键与拖拽锁） ----
+  (function initMousePad(){
+    var pad = $('mousePad'), head = $('mpDrag'), area = $('padArea'), wheel = $('padWheel');
+
+    // 拖动标题栏移动位置
+    var dragOff = null;
+    head.addEventListener('pointerdown', function(ev){
+      if(ev.target.closest('button')) return;
+      ev.preventDefault();
+      try{ head.setPointerCapture(ev.pointerId); }catch(e){}
+      var r = pad.getBoundingClientRect(), st = $('stage').getBoundingClientRect();
+      dragOff = { id:ev.pointerId, dx:ev.clientX - r.left, dy:ev.clientY - r.top, w:r.width, h:r.height, st:st };
+    });
+    head.addEventListener('pointermove', function(ev){
+      if(!dragOff || ev.pointerId !== dragOff.id) return;
+      var st = $('stage').getBoundingClientRect();
+      var left = Math.max(6, Math.min(st.width - dragOff.w - 6, ev.clientX - st.left - dragOff.dx));
+      var top = Math.max(6, Math.min(st.height - dragOff.h - 6, ev.clientY - st.top - dragOff.dy));
+      pad.style.left = left + 'px'; pad.style.top = top + 'px';
+      pad.style.right = 'auto'; pad.style.bottom = 'auto';
+    });
+    head.addEventListener('pointerup', function(){ dragOff = null; });
+    head.addEventListener('pointercancel', function(){ dragOff = null; });
+
+    $('mpModePad').onclick = function(){ setPointerMode('trackpad', false); };
+    $('mpModeDirect').onclick = function(){ setPointerMode('direct', false); };
+    $('mpMini').onclick = function(){ pad.classList.toggle('mini'); };
+    $('mpClose').onclick = function(){ toggleMousePad(false); };
+
+    // 触控板面：支持单指移动/轻点/双击、双指轻点右键、双指滑动滚轮
+    var pPts = {}, pTapAt = 0, pTwo = null, pScrollX = 0, pScrollY = 0, pScrollSent = -Infinity;
+    area.addEventListener('pointerdown', function(ev){
+      if(!current) return;
+      ev.preventDefault();
+      try{ area.setPointerCapture(ev.pointerId); }catch(e){}
+      if(pointerMode !== 'trackpad') setPointerMode('trackpad', true);
+      pPts[ev.pointerId] = {x:ev.clientX, y:ev.clientY, x0:ev.clientX, y0:ev.clientY, moved:0, t0:performance.now()};
+      var ids = Object.keys(pPts);
+      if(ids.length === 2){
+        pTwo = { t0:performance.now(), mx:(pPts[ids[0]].x+pPts[ids[1]].x)/2, my:(pPts[ids[0]].y+pPts[ids[1]].y)/2, moved:0 };
+        pScrollX = 0; pScrollY = 0;
+      }
+    });
+    area.addEventListener('pointermove', function(ev){
+      var pt = pPts[ev.pointerId]; if(!pt || !current) return;
+      ev.preventDefault();
+      var dx = ev.clientX - pt.x, dy = ev.clientY - pt.y;
+      pt.x = ev.clientX; pt.y = ev.clientY;
+      pt.moved += Math.hypot(dx, dy);
+      var ids = Object.keys(pPts);
+      if(ids.length >= 2 && pTwo){
+        var mx = (pPts[ids[0]].x + pPts[ids[1]].x)/2, my = (pPts[ids[0]].y + pPts[ids[1]].y)/2;
+        var sdx = mx - pTwo.mx, sdy = my - pTwo.my;
+        pTwo.mx = mx; pTwo.my = my; pTwo.moved += Math.hypot(sdx, sdy);
+        pScrollX += sdx * 4.2; pScrollY += sdy * 4.2;
+        var now = performance.now();
+        if(now - pScrollSent >= (isPcTarget()?32:220) && (Math.abs(pScrollX)>10 || Math.abs(pScrollY)>10)){
+          send({t:'scroll2', x:curX, y:curY, dx:Math.round(pScrollX), dy:Math.round(pScrollY)});
+          pScrollX = 0; pScrollY = 0; pScrollSent = now;
+        }
+        return;
+      }
+      var r = area.getBoundingClientRect();
+      moveVirtualCursor(dx, dy, r.width * 1.15, r.height * 1.15);
+    });
+    function padUp(ev){
+      var pt = pPts[ev.pointerId]; if(!pt) return;
+      delete pPts[ev.pointerId];
+      var left = Object.keys(pPts).length;
+      if(pTwo){
+        if(left === 0){
+          if(ev.type!=='pointercancel' && performance.now() - pTwo.t0 < 260 && pTwo.moved < 18){
+            clickAtCursor(2, false);
+          }
+          pTwo = null;
+        }
+        return;
+      }
+      if(ev.type!=='pointercancel' && pt.moved < 9 && performance.now() - pt.t0 < 240){
+        var now = performance.now();
+        var dbl = now - pTapAt < 280;
+        clickAtCursor(0, dbl);
+        pTapAt = dbl ? 0 : now;
+      }
+    }
+    area.addEventListener('pointerup', padUp);
+    area.addEventListener('pointercancel', padUp);
+
+    // 独立滚轮条：上下滑动平稳滚动
+    var wy = null, wAcc = 0, wSent = -Infinity;
+    wheel.addEventListener('pointerdown', function(ev){
+      if(!current) return;
+      ev.preventDefault();
+      try{ wheel.setPointerCapture(ev.pointerId); }catch(e){}
+      wy = ev.clientY; wAcc = 0;
+    });
+    wheel.addEventListener('pointermove', function(ev){
+      if(wy === null || !current) return;
+      ev.preventDefault();
+      var dy = ev.clientY - wy; wy = ev.clientY;
+      wAcc += -dy * 5.2; // 向下拉滚轮条 = 向下滚动内容
+      var now = performance.now();
+      if(now - wSent >= (isPcTarget()?32:220) && Math.abs(wAcc) >= (isPcTarget()?12:48)){
+        send({t:'scroll2', x:curX, y:curY, dx:0, dy:Math.round(wAcc)});
+        wAcc = 0; wSent = now;
+      }
+    });
+    function wheelEnd(){
+      if(wy !== null && Math.abs(wAcc) > 16 && current){
+        send({t:'scroll2', x:curX, y:curY, dx:0, dy:Math.round(wAcc)});
+      }
+      wy = null; wAcc = 0;
+    }
+    wheel.addEventListener('pointerup', wheelEnd);
+    wheel.addEventListener('pointercancel', wheelEnd);
+
+    // 左键支持按住配合触控板拖拽，也支持单击
+    var leftHeld = false;
+    $('mpLeft').addEventListener('pointerdown', function(ev){
+      if(!current) return;
+      ev.preventDefault();
+      try{ $('mpLeft').setPointerCapture(ev.pointerId); }catch(e){}
+      if(dragLocked){ setDragLock(false); return; }
+      leftHeld = true; pulseCursor();
+      send({t:'touch', a:'down', x:curX, y:curY, b:0});
+    });
+    function releaseLeft(){
+      if(!leftHeld) return;
+      leftHeld = false;
+      if(current) send({t:'touch', a:'up', x:curX, y:curY, b:0});
+    }
+    $('mpLeft').addEventListener('pointerup', releaseLeft);
+    $('mpLeft').addEventListener('pointercancel', releaseLeft);
+    $('mpDragLock').onclick = function(){ setDragLock(!dragLocked); };
+    $('mpDbl').onclick = function(){ clickAtCursor(0, true); };
+    $('mpMid').onclick = function(){ clickAtCursor(1, false); };
+    $('mpRight').onclick = function(){ clickAtCursor(2, false); };
+  })();
+
+  // ---- 屏幕虚拟键盘（修饰键锁定、QWERTY 动态上档、长按连发、中文上屏、物理键盘直通） ----
+  (function initVirtualKeyboard(){
+    var modState = { ctrl:0, alt:0, shift:0, win:0 }; // 0=off, 1=armed once, 2=locked
+    var modTapAt = { ctrl:0, alt:0, shift:0, win:0 };
+    var capsOn = false;
+
+    var ROWS = [
+      [['`','~'],['1','!'],['2','@'],['3','#'],['4','$'],['5','%'],['6','^'],['7','&'],['8','*'],['9','('],['0',')'],['-','_'],['=','+'],{k:'backspace',lbl:'⌫',cls:'w15 fn',rep:1}],
+      [{k:'tab',lbl:'Tab',cls:'w15 fn'},'q','w','e','r','t','y','u','i','o','p',['[','{'],[']','}'],['\\','|']],
+      [{id:'vkCaps',lbl:'Caps',cls:'w15 fn'},'a','s','d','f','g','h','j','k','l',[';',':'],["'",'"'],{k:'enter',lbl:'⏎',cls:'w15 fn'}],
+      [{mod:'shift',lbl:'⇧',cls:'w15 fn'},'z','x','c','v','b','n','m',[',','<'],['.','>'],['/','?'],{k:'arrowup',lbl:'↑',cls:'fn',rep:1},{k:'delete',lbl:'Del',cls:'fn',rep:1}],
+      [{mod:'ctrl',lbl:'Ctrl',cls:'w15 fn'},{mod:'win',lbl:'Win',cls:'fn'},{mod:'alt',lbl:'Alt',cls:'fn'},{k:'space',lbl:'空格',cls:'w4',rep:1},{k:'arrowleft',lbl:'←',cls:'fn',rep:1},{k:'arrowdown',lbl:'↓',cls:'fn',rep:1},{k:'arrowright',lbl:'→',cls:'fn',rep:1}]
+    ];
+
+    function buildMainPane(){
+      var pane = $('vkPaneMain'), html = '';
+      ROWS.forEach(function(row){
+        html += '<div class="vk-row">';
+        row.forEach(function(item){
+          if(typeof item === 'string'){
+            html += '<button type="button" class="vk-k" data-char="'+esc(item)+'">'+esc(item)+'</button>';
+          } else if(Array.isArray(item)){
+            html += '<button type="button" class="vk-k" data-pair="'+esc(item[0])+'" data-shift="'+esc(item[1])+'">'+esc(item[0])+'</button>';
+          } else if(item.mod){
+            html += '<button type="button" class="vk-k '+(item.cls||'')+'" data-vmod="'+item.mod+'">'+item.lbl+'</button>';
+          } else if(item.id){
+            html += '<button type="button" class="vk-k '+(item.cls||'')+'" id="'+item.id+'">'+item.lbl+'</button>';
+          } else {
+            html += '<button type="button" class="vk-k '+(item.cls||'')+'" data-vkey="'+item.k+'"'+(item.rep?' data-rep="1"':'')+'>'+item.lbl+'</button>';
+          }
+        });
+        html += '</div>';
+      });
+      pane.innerHTML = html;
+    }
+    buildMainPane();
+
+    function shifted(){ return modState.shift > 0; }
+    function syncKeyLabels(){
+      var sh = shifted();
+      document.querySelectorAll('[data-vmod]').forEach(function(b){
+        var m = b.getAttribute('data-vmod'), st = modState[m]||0;
+        b.classList.toggle('armed', st===1);
+        b.classList.toggle('locked', st===2);
+        b.classList.toggle('on', st>0);
+      });
+      var capsBtn = $('vkCaps');
+      if(capsBtn) capsBtn.classList.toggle('on', capsOn);
+      $('vkPaneMain').querySelectorAll('[data-char]').forEach(function(b){
+        var ch = b.getAttribute('data-char');
+        var up = (sh ? !capsOn : capsOn);
+        b.textContent = up ? ch.toUpperCase() : ch;
+      });
+      $('vkPaneMain').querySelectorAll('[data-pair]').forEach(function(b){
+        b.textContent = sh ? b.getAttribute('data-shift') : b.getAttribute('data-pair');
+      });
+    }
+    function toggleMod(m){
+      var now = performance.now(), cur = modState[m]||0;
+      if(cur === 1 && now - modTapAt[m] < 360) modState[m] = 2; // 双击锁定
+      else modState[m] = cur > 0 ? 0 : 1;
+      modTapAt[m] = now;
+      syncKeyLabels();
+    }
+    function consumeActiveMods(includeShift){
+      var mods = [];
+      ['ctrl','alt','shift','win'].forEach(function(m){
+        if(!includeShift && m==='shift') return;
+        if(modState[m] > 0){
+          mods.push(m);
+          if(modState[m] === 1) modState[m] = 0;
+        }
+      });
+      syncKeyLabels();
+      return mods;
+    }
+    function fireVirtualKey(k){
+      if(!current || !k) return;
+      if(k.indexOf('+') > 0 && k.length > 1){
+        send({t:'key', k:k});
+        consumeActiveMods(true);
+        return;
+      }
+      var mods = consumeActiveMods(true);
+      if(mods.length) send({t:'key', k:k, mods:mods});
+      else send({t:'key', k:k});
+    }
+    function fireCharKey(baseChar, shiftedChar){
+      if(!current) return;
+      var hasChord = modState.ctrl > 0 || modState.alt > 0 || modState.win > 0;
+      if(hasChord){
+        var mods = consumeActiveMods(true);
+        send({t:'key', k:baseChar, mods:mods});
+        return;
+      }
+      var sh = shifted();
+      var out = shiftedChar ? (sh ? shiftedChar : baseChar) : ((sh ? !capsOn : capsOn) ? baseChar.toUpperCase() : baseChar);
+      consumeActiveMods(true);
+      send({t:'text', text:out});
+    }
+
+    // 支持退格、删除、空格、方向键按住连发
+    var repTimer = null, repTick = null;
+    function stopRepeat(){ clearTimeout(repTimer); clearInterval(repTick); repTimer=null; repTick=null; }
+    $('vkbd').addEventListener('pointerdown', function(ev){
+      var btn = ev.target.closest && ev.target.closest('button');
+      if(!btn) return;
+      if(btn.hasAttribute('data-rep')){
+        ev.preventDefault();
+        var k = btn.getAttribute('data-vkey');
+        fireVirtualKey(k);
+        stopRepeat();
+        repTimer = setTimeout(function(){
+          repTick = setInterval(function(){ fireVirtualKey(k); }, 65);
+        }, 340);
+      }
+    });
+    window.addEventListener('pointerup', stopRepeat);
+    window.addEventListener('pointercancel', stopRepeat);
+
+    $('vkbd').addEventListener('click', function(ev){
+      var btn = ev.target.closest && ev.target.closest('button');
+      if(!btn || btn.hasAttribute('data-rep')) return;
+      if(btn.id === 'vkCaps'){ capsOn = !capsOn; syncKeyLabels(); return; }
+      if(btn.hasAttribute('data-vmod')){ toggleMod(btn.getAttribute('data-vmod')); return; }
+      if(btn.hasAttribute('data-vkey')){ fireVirtualKey(btn.getAttribute('data-vkey')); return; }
+      if(btn.hasAttribute('data-char')){ fireCharKey(btn.getAttribute('data-char'), null); return; }
+      if(btn.hasAttribute('data-pair')){ fireCharKey(btn.getAttribute('data-pair'), btn.getAttribute('data-shift')); return; }
+    });
+
+    function submitVkText(withEnter){
+      if(!current) return;
+      var inp = $('vkText'), v = inp.value;
+      if(v){
+        send({t:'text', text:v});
+        inp.value = '';
+      }
+      if(withEnter) send({t:'key', k:'enter'});
+    }
+    var composing = false;
+    $('vkText').addEventListener('compositionstart', function(){ composing = true; });
+    $('vkText').addEventListener('compositionend', function(){ composing = false; });
+    $('vkText').addEventListener('keydown', function(ev){
+      if(ev.key === 'Enter' && !composing && !ev.isComposing){
+        ev.preventDefault();
+        submitVkText(!$('vkText').value);
+      }
+    });
+    $('vkSend').onclick = function(){ submitVkText(false); };
+    $('vkSendEnter').onclick = function(){ submitVkText(true); };
+    $('vkTabMain').onclick = function(){
+      $('vkTabMain').classList.add('on'); $('vkTabFn').classList.remove('on');
+      $('vkPaneMain').classList.add('on'); $('vkPaneFn').classList.remove('on');
+    };
+    $('vkTabFn').onclick = function(){
+      $('vkTabFn').classList.add('on'); $('vkTabMain').classList.remove('on');
+      $('vkPaneFn').classList.add('on'); $('vkPaneMain').classList.remove('on');
+    };
+    $('vkRemoteZoomIn').onclick = function(){ sendRemotePinch(true); };
+    $('vkRemoteZoomOut').onclick = function(){ sendRemotePinch(false); };
+    $('vkClose').onclick = function(){ toggleVkbd(false, false); };
+
+    // 桌面物理键盘直通：焦点不在输入框时，本机按键直接转发给被控端
+    $('vkPassBtn').onclick = function(){
+      keyPassthrough = !keyPassthrough;
+      $('vkPassBtn').textContent = keyPassthrough ? '物理键盘：开' : '物理键盘：关';
+      $('vkPassBtn').classList.toggle('on', keyPassthrough);
+      toast(keyPassthrough ? '物理键盘直通已开启：直接敲键盘即可操作远端' : '物理键盘直通已关闭', 2200);
+    };
+    function mapDomKey(ev){
+      var k = ev.key;
+      if(!k || k === 'Unidentified' || k === 'Process') return '';
+      if(k === ' ') return 'space';
+      if(k === 'Home') return 'key_home';
+      if(k.length === 1) return k;
+      return k.toLowerCase();
+    }
+    window.addEventListener('keydown', function(ev){
+      if(!keyPassthrough || !current || wallOn) return;
+      var tag = ev.target && ev.target.tagName;
+      if(tag === 'INPUT' || tag === 'TEXTAREA' || (ev.target && ev.target.isContentEditable)) return;
+      var k = mapDomKey(ev);
+      if(!k) return;
+      ev.preventDefault();
+      if(isPcTarget()){
+        send({t:'key', k:k, a:'down'});
+      } else {
+        var mods = [];
+        if(ev.ctrlKey) mods.push('ctrl');
+        if(ev.altKey) mods.push('alt');
+        if(mods.length && k.length===1) send({t:'key', k:k.toLowerCase(), mods:mods});
+        else if(k.length===1 && !ev.ctrlKey && !ev.altKey && !ev.metaKey) send({t:'text', text:k});
+        else send({t:'key', k:k});
+      }
+    });
+    window.addEventListener('keyup', function(ev){
+      if(!keyPassthrough || !current || wallOn || !isPcTarget()) return;
+      var tag = ev.target && ev.target.tagName;
+      if(tag === 'INPUT' || tag === 'TEXTAREA' || (ev.target && ev.target.isContentEditable)) return;
+      var k = mapDomKey(ev);
+      if(!k) return;
+      ev.preventDefault();
+      send({t:'key', k:k, a:'up'});
+    });
+  })();
+
+  // ---- 工具栏、缩放胶囊与移动端底栏按钮绑定 ----
+  $('btnMousePad').onclick = function(){ toggleMousePad(); };
+  $('btnDockMouse').onclick = function(){ closePanels(); toggleMousePad(); };
+  $('btnVkbd').onclick = function(){ toggleVkbd(undefined, false); };
+  $('btnDockKbd').onclick = function(){ closePanels(); toggleVkbd(undefined, false); };
+  $('btnZoomIn').onclick = $('hudZoomIn').onclick = function(){ setZoom(viewZoom + 0.25); };
+  $('btnZoomOut').onclick = $('hudZoomOut').onclick = function(){ setZoom(viewZoom - 0.25); };
+  $('btnZoomReset').onclick = $('hudZoomLbl').onclick = function(){ setZoom(1); };
+  $('hudPanLock').onclick = function(){
+    if(viewZoom <= 1.01){ setZoom(1.5); }
+    panLock = !panLock;
+    applyZoomTransform();
+    toast(panLock ? '拖移已开启：单指拖动平移放大后的画面' : '已恢复单指点击远端画面', 2000);
+  };
+  $('hudRemoteIn').onclick = function(){ sendRemotePinch(true); };
+  $('hudRemoteOut').onclick = function(){ sendRemotePinch(false); };
+  $('btnPinchMode').onclick = function(){
+    pinchTarget = pinchTarget === 'local' ? 'remote' : 'local';
+    try{ localStorage.setItem('padrelay.pinchTarget', pinchTarget); }catch(e){}
+    updatePinchModeUI();
+    toast(pinchTarget==='remote' ? '双指捏合已改为发往远端设备（缩放远端网页/图片/地图）' : '双指捏合已改为缩放本地画面视图', 2500);
+  };
+  updatePinchModeUI();
+  $('btnDockZoom').onclick = function(){
+    closePanels();
+    hudPinned = !hudPinned;
+    applyZoomTransform();
+  };
+  $('btnDockDev').onclick = function(e){
+    e.stopPropagation();
+    var d=document.documentElement; d.classList.toggle('drawer'); d.classList.remove('sheet');
+  };
+  $('btnViewM').onclick = function(){
+    applyFill(!isFill(), false);
+    $('btnViewM').textContent = isFill() ? '画面：铺满' : '画面：适应';
+    closePanels();
+  };
+
+  document.querySelectorAll('[data-key]').forEach(function(b){
+    b.onclick=function(){ if(current) { send({t:'key',k:b.getAttribute('data-key')}); closePanels(); } };
+  });
+  $('btnSnap').onclick=function(){ if(current) { send({t:'cmd',c:'snapshot'}); closePanels(); } };
+  $('btnText').onclick=function(){
+    if(!current) return;
+    closePanels();
+    toggleVkbd(true, true);
+  };
+  $('btnClipSend').onclick=function(){
+    if(!current) return;
+    function push(txt){ if(txt) { send({t:'clip',a:'set',text:txt}); toast('已发送到设备剪贴板'); } }
+    if(navigator.clipboard && navigator.clipboard.readText){
+      navigator.clipboard.readText().then(push).catch(function(){
+        var t=prompt('浏览器不允许读剪贴板，手动粘贴要发送的文本：');
+        push(t);
+      });
+    } else {
+      var t=prompt('粘贴要发送到设备的文本：'); push(t);
+    }
+  };
+  $('btnClipGet').onclick=function(){ if(current) send({t:'clip',a:'get'}); };
+  // 手动切换优先：清掉自动降级管理，别过一会儿又被自动改回去
+  $('btnMode').onclick=function(){ setMode(!snapMode,{reset:true}); };
+
+  function applyQuality(level, quiet){
+    if(!QUALITY[level]) level='mid';
+    quality=level;
+    localStorage.setItem('padrelay.quality', level);
+    $('btnQ').textContent='画质：'+QUALITY[level].name;
+    if(current) send({t:'quality', level:level, max:maxSize});
+    if(!quiet) toast('画质已切到「'+QUALITY[level].name+'」');
+  }
+  $('btnRes').textContent='分辨率：'+resName(maxSize);
+  $('btnRes').onclick=function(){
+    var i=RES.indexOf(maxSize); if(i<0) i=0;
+    maxSize=RES[(i+1)%RES.length];
+    localStorage.setItem('padrelay.maxsize', String(maxSize));
+    $('btnRes').textContent='分辨率：'+resName(maxSize);
+    if(current) send({t:'quality', level:quality, max:maxSize});
+    toast('分辨率已切到「'+resName(maxSize)+'」（会重建一次编码器）');
+  };
+  // 上传文件：base64 走 WS 发到设备，设备落到「下载」目录
+  var fileInput=document.createElement('input');
+  fileInput.type='file'; fileInput.style.display='none';
+  document.body.appendChild(fileInput);
+  fileInput.onchange=function(){
+    var f=fileInput.files && fileInput.files[0];
+    fileInput.value='';
+    if(!f || !current) return;
+    if(f.size > 6*1024*1024){ toast('文件太大（>6MB），暂不支持'); return; }
+    var fr=new FileReader();
+    fr.onload=function(){
+      var b64=String(fr.result||'').split(',')[1]||'';
+      send({t:'file', name:f.name, data:b64});
+      toast('已发送 '+f.name+'（'+Math.round(f.size/1024)+' KB）');
+    };
+    fr.readAsDataURL(f);
+  };
+  $('btnUpload').onclick=function(){ if(current) fileInput.click(); };
+
+  $('btnQ').onclick=function(){
+    var order=['low','mid','high'];
+    var next=order[(order.indexOf(quality)+1)%order.length];
+    autoDowngraded=false;
+    applyQuality(next,false);
+  };
+  applyQuality(quality,true);
+  $('btnDetach').onclick=detach;
+  // 侧栏列表与设备墙共用一套点击委托：卡片是 innerHTML 批量渲染的，不逐个绑事件。
+  function pickDevice(ev){
+    var el=ev.target;
+    while(el && el!==document.body){
+      var id=el.getAttribute && el.getAttribute('data-id');
+      if(id){ attach(id); return; }
+      el=el.parentNode;
+    }
+  }
+  $('devList').onclick=pickDevice;
+  $('devWall').onclick=pickDevice;
+  // 列表重新可见（切标签页回来）时立刻刷新一轮缩略图，别让用户盯着旧图
+  document.addEventListener('visibilitychange',function(){
+    if(document.visibilityState==='visible' && wallOn){ loadThumbs(); }
+  });
+  function refreshDevices(){ send({t:'devices'}); }
+  function goSite(){ location.href='/'; }
+  function doLogout(){
+    fetch('/api/logout',{method:'POST',credentials:'same-origin'}).catch(function(){});
+    if(sock){ try{ sock.onclose=null; sock.close(); }catch(e){} sock=null; }
+    try{ sessionStorage.removeItem('padrelay_s'); }catch(e){}
+    location.href='/';
+  }
+  $('btnRefresh').onclick=refreshDevices;
+  $('btnRefreshM').onclick=function(){ refreshDevices(); closePanels(); };
+  $('btnSite').onclick=goSite;
+  $('btnSiteM').onclick=goSite;
+  $('brand').onclick=function(){ if(!isMobile()) location.href='/'; };
+  // 移动端：☰ 开设备抽屉，⋯ 开按键面板，遮罩统一收起
+  $('btnDev').onclick=function(e){ e.stopPropagation();
+    var d=document.documentElement; d.classList.toggle('drawer'); d.classList.remove('sheet'); };
+  $('btnMore').onclick=function(e){ e.stopPropagation();
+    var d=document.documentElement; d.classList.toggle('sheet'); d.classList.remove('drawer'); };
+  // 手机端：一键切换画面缩放；竖屏时全屏并请求横屏，让 16:10 画面尽可能占满屏幕
+  $('btnView').onclick=function(){ applyFill(!isFill(), false); };
+  function fullLandscape(){
+    var el=document.documentElement;
+    try{
+      if(document.fullscreenElement || document.webkitFullscreenElement){
+        (document.exitFullscreen||document.webkitExitFullscreen).call(document);
+      }else{
+        var fn=(el.requestFullscreen||el.webkitRequestFullscreen);
+        if(!fn){ toast('浏览器不支持自动横屏，请手动把手机横过来'); }
+        else{
+          var p=fn.call(el);
+          if(p && p.then) p.then(function(){
+            try{
+              if(screen.orientation && screen.orientation.lock)
+                screen.orientation.lock('landscape').catch(function(){});
+            }catch(e){}
+          }).catch(function(){ toast('请手动把手机横过来，画面会更大'); });
+        }
+      }
+    }catch(e){ toast('请手动把手机横过来，画面会更大'); }
+    closePanels();
+  }
+  $('btnFullM').onclick=fullLandscape;
+  $('scrim').onclick=closePanels;
+  $('btnSideClose').onclick=closePanels;
+  document.addEventListener('keydown',function(e){ if(e.key==='Escape') closePanels(); });
+  if(isMobile()){
+    $('ph').innerHTML='<b>点底部 ☰ 切换设备</b>同一账号下的设备都在设备墙里';
+  }
+  $('btnLogout').onclick=doLogout;
+  $('btnLogoutM').onclick=doLogout;
+
+  // P2P 总开关与局域网探测解耦：tryLan 只在 http + 手动点设备时才跑，
+  // App WebView、?device= 自动进入、https 控制台都拿不到 rtcOn。
+  ensureRtcConfig();
+  setMode(snapMode,{reset:true});
+  setWallMode(true);   // 一进来先看设备墙（缩略图卡片），点哪台进哪台
+  // App WebView 通过 ?s= 直接带会话；浏览器走 HttpOnly cookie，不落 localStorage。
+  var urlSession = qs.get('s') || '';
+  if(urlSession){ try{ sessionStorage.setItem('padrelay_s', urlSession); }catch(e){} }
+  var stored = '';
+  try{ stored = sessionStorage.getItem('padrelay_s')||''; }catch(e){}
+  session = urlSession || stored;
+
+  // App 的 WebView 不带原生侧 Cookie，用 URL 上的 ?s= 兜底，别因为 401 把用户弹回官网。
+  var meUrl = '/api/me' + (session ? ('?s=' + encodeURIComponent(session)) : '');
+  fetch(meUrl,{credentials:'same-origin'})
+    .then(function(r){ if(!r.ok) throw new Error('unauth'); return r.json(); })
+    .then(function(j){
+      $('gate').style.display='none';
+      setAccount(j.username||'');
+      connect();
+    })
+    .catch(function(){
+      // 有会话就直接连（WS 走 ?s= 鉴权）；完全没有会话才回官网登录
+      if(session){
+        $('gate').style.display='none';
+        connect();
+        return;
+      }
+      location.replace('/?login=1&next=%2Fconsole');
+    });
+
+  // 切后台 / 回前台：移动端浏览器和 WebView 会冻结或回收 WebSocket，回来后
+  // socket 常是「readyState=1 但底层已不通」的半开状态，onclose 根本不触发。
+  // 所以回前台一律主动重建，顺带清掉后台期间累积的 MSE 旧帧、重新 play()。
+  document.addEventListener('visibilitychange', function(){
+    if(document.hidden){ hiddenAt=Date.now(); return; }
+    var away = hiddenAt ? (Date.now()-hiddenAt) : 0;
+    hiddenAt=0;
+    if(away > 800) forceReconnect('返回前台');
+    else if(sock && sock.readyState===1) kickPlay();
+  });
+  // bfcache 恢复时 JS 状态还在，但底层连接已被浏览器丢弃
+  window.addEventListener('pageshow', function(ev){
+    if(ev.persisted) forceReconnect('页面恢复');
+  });
+  // 某些 WebView 不发 visibilitychange，只发 focus；仅在链路已静默时兜底重建
+  window.addEventListener('focus', function(){
+    if(document.visibilityState!=='visible' || hiddenAt) return;
+    if(sock && sock.readyState===1 && (Date.now()-lastRxAt)>12000) forceReconnect('窗口恢复');
+  });
+  window.addEventListener('online', function(){ forceReconnect('网络恢复'); });
+
+  // 网络切换（Wi-Fi ↔ 移动数据、VPN 重连）时连接其实已经半死，主动重建。
+  try{
+    if(navigator.connection && navigator.connection.addEventListener){
+      navigator.connection.addEventListener('change', function(){ forceReconnect('网络变化'); });
+    }
+  }catch(e){}
+
+  // 控制端心跳：链路上有 CDN（ESA）时，只有服务端单向下发不足以维持空闲连接；
+  // 缩短到 5 秒也让下面的半开看门狗能更快判定链路是否还活着。
+  setInterval(function(){ if(sock && sock.readyState===1) send({t:'ping', ts:Date.now()}); }, 5000);
+
+  // 半开看门狗：设备静止时 VirtualDisplay 不产帧，但每 5 秒必有 pong，
+  // 因此 16 秒收不到任何服务端消息就判定这条 WS 已死，主动重建。
+  // 后台时定时器被节流，这里跳过判定，交给回前台的 visibilitychange 处理。
+  setInterval(function(){
+    if(stopSock || !sock || sock.readyState!==1) return;
+    if(document.visibilityState && document.visibilityState!=='visible') return;
+    if(Date.now()-lastRxAt > 16000) forceReconnect('链路无响应');
+  }, 3000);
+
+  setInterval(function(){
+    var now=Date.now(), d=(now-lastStat)/1000; if(d<=0) return;
+    $('stFps').textContent='帧率 '+(frames/d).toFixed(1)+' fps';
+    $('stRate').textContent='码率 '+(bytes/d/1024).toFixed(0)+' KB/s';
+    frames=0; bytes=0; lastStat=now;
+    // 低延迟播放：稳态目标 lagTarget≈0.15s（旧逻辑稳态停在 0.4s、最松到 1.2s，
+    // 是"画面慢半拍/延迟高"的主因）。先用播放速率追赶，偏差过大才硬 seek；
+    // waiting/stalled 自适应抬高目标（见 stallBump），避免弱网反复卡顿。
+    try{
+      var v=$('player');
+      if(!snapMode && !rtcActive && v && v.buffered && v.buffered.length && !v.paused){
+        var end=v.buffered.end(v.buffered.length-1);
+        var lag=end - v.currentTime;
+        $('stRtt').textContent='延迟 '+(rtt>0?rtt+' ms':'—')+' · 画面滞后 '+Math.round(lag*1000)+' ms';
+        if(lag > 0.5){ v.currentTime = end - lagTarget; v.playbackRate=1; }
+        else if(lag > lagTarget+0.06){ v.playbackRate = Math.min(1.5, 1 + (lag-lagTarget)*0.8); }
+        else if(v.playbackRate !== 1){ v.playbackRate = 1; }
+      }else if(!current || snapMode || rtcActive){
+        $('stRtt').textContent='延迟 '+(rtt>0?rtt+' ms':'—');
+      }
+      // 追帧期稳定 30 秒没有 waiting，就把目标逐步压回 0.12s
+      if(lagTarget>0.12 && now-lastStallAt>30000){ lagTarget=Math.max(0.12, lagTarget-0.04); lastStallAt=now; }
+    }catch(e){}
+    // 自适应画质：延迟持续偏高就自动降一档（只降一次，避免来回抖）
+    if(current && rtt>0){
+      if(rtt>450) rttBad++; else rttBad=0;
+      if(rttBad>=5 && !autoDowngraded && quality!=='low'){
+        autoDowngraded=true;
+        applyQuality(quality==='high'?'mid':'low', true);
+        toast('网络延迟偏高（'+rtt+' ms），已自动降到「'+QUALITY[quality].name+'」');
+        rttBad=0;
+      }
+    }
+    // P2P 连上了但解不出画面（设备发的是黑帧）：也要能自动回落，
+    // 否则用户看到的就是「提示直连、画面全黑」。
+    if(rtcActive && pc){
+      pc.getStats().then(function(st){
+        st.forEach(function(r){
+          if(r.type!=='inbound-rtp' || r.kind!=='video') return;
+          var f=r.framesDecoded||0;
+          if(rtcFrames<0){ rtcFrames=f; rtcStallCount=0; return; }
+          // 屏幕流正常应该在 20~30 fps；一秒涨不到 3 帧就当「没画面」（黑帧）
+          if(f-rtcFrames >= 3){ rtcFrames=f; rtcStallCount=0; }
+          else if(++rtcStallCount>=4){ rtcFallback('P2P 无画面'); }
+        });
+      }).catch(function(){});
+    }
+    // 自动降级不是终局：按退避间隔试探回实时，避免一次瞬时黑屏就永远卡在 2fps。
+    // 退避随每次降级加倍（20s→40s→80s→160s→5min），真无解码能力时不会反复折腾。
+    if(snapMode && autoSnapAt>0 && current && !rtcActive && now>=snapRetryAt && mseOk()){
+      attachAt=now; lastFrameAt=0; totalFrames=0; totalBytes=0; firstNalType=-1;
+      setMode(false);
+      toast('正在重试实时画面…', 2200);
+      return;
+    }
+    // 接了设备却 3 秒没收到任何帧：把「为什么黑」讲清楚，并给一键重试
+    if(current && !snapMode && !rtcActive){
+      var v=$('player');
+      // 上屏帧统计只能当「旁证」：很多 Android WebView 在 MSE 路径下
+      // getVideoPlaybackQuality() 恒返回 0，旧逻辑据此 5 秒就切 2fps 快照，
+      // 明明画面正常也被判成「解不出」——这正是延迟和割裂感的真正来源。
+      var shown=-1;
+      try{
+        var q=v.getVideoPlaybackQuality?v.getVideoPlaybackQuality():null;
+        if(q && typeof q.totalVideoFrames==='number') shown=q.totalVideoFrames;
+      }catch(e){}
+      if(shown>0 && shown!==lastStatFrames){
+        statFramesSeen=true; lastStatFrames=shown; lastStatProgressAt=now;
+      }
+      if(v.paused){ try{ v.play(); }catch(e){} }
+      var vReady = v.videoWidth>0 && v.readyState>=2;
+      var lum = brightestPixel();   // -1 = 取不到像素，不能作为「黑屏」证据
+      var black = lum>=0 && lum<8;
+      if(black && totalFrames>10) blackStreak++; else blackStreak=0;
+      // 只有两条硬证据才降级：① 画面连续 5 秒确实全黑；
+      // ② 统计 API 曾正常报数，之后 5 秒不再增长。
+      // 两者都要求「帧还在持续进来」：设备静止 / 息屏时 VirtualDisplay 不产帧，
+      // 解码帧数自然不涨，那不是解码失败，不能据此降级。
+      var framesFlowing = lastFrameAt>0 && (now-lastFrameAt)<3000;
+      var stuck=false, why='';
+      if(vReady && !v.paused && framesFlowing && totalFrames>10 && now-attachAt>8000){
+        if(blackStreak>=5){ stuck=true; why='连续 5 秒画面全黑'; }
+        else if(statFramesSeen && shown===lastStatFrames && now-lastStatProgressAt>5000){
+          stuck=true; why='上屏帧统计停滞';
+        }
+      }
+      // 实时画面稳定跑起来：清掉这次自动降级的历史，下次从最短退避重新开始
+      if(!stuck && lum>=8 && totalFrames>30 && autoSnapAt>0){
+        autoSnapAt=0; snapTries=0; snapRetryAt=0;
+      }
+      if(stuck){
+        setMode(true,{auto:true});
+        $('modeHint').textContent='自动降级：'+why+' · 已收 '+totalFrames+' 帧 · 稍后自动重试';
+        toast('实时画面判定异常（'+why+'），已临时切到快照；稍后自动重试实时', 5200);
+        return;
+      }
+      var since = lastFrameAt ? now-lastFrameAt : now-attachAt;
+      var paused = totalFrames>2 && v.paused;
+      var on = !rootPreview && ((since > 3000) || paused);
+      $('stall').classList.toggle('on', on);
+      // 等画面/暂停时不叠加引导；画面正常才短暂露一次，之后自动消失
+      if(on){ dropRotateTip(); }
+      else { armRotateTip(); }
+      if(on){
+        var b=$('stall').querySelector('b');
+        var shownTxt = shown>=0 ? (shown+' 帧') : '统计API不可用';
+        if(paused){
+          b.textContent='点这里开始播放';
+          $('stallInfo').textContent='手机浏览器拦截了自动播放 · 已收 '+totalFrames+' 帧 / '
+            +Math.round(totalBytes/1024)+' KB · 上屏 '+shownTxt;
+        }else{
+          b.textContent='已连接，正在等待画面…';
+          $('stallInfo').textContent = '已收 ' + totalFrames + ' 帧 / ' + Math.round(totalBytes/1024) + ' KB'
+            + ' · 上屏 ' + shownTxt
+            + ' · 亮度=' + (lum<0?'取不到':lum)
+            + ' · 首帧NAL=' + (firstNalType<0?'—':firstNalType)
+            + ' · mux=' + (mux?'on':'off')
+            + ' · ready=' + v.readyState
+            + (v.error?' · err='+v.error.code:'');
+        }
+      }
+    }
+  },1000);
+  $('stall').onclick=function(){
+    if(!current) return;
+    var v=$('player');
+    if(totalFrames>2 && v && v.paused){ kickPlay(); return; }
+    attach(current);
+  };
+})();
+</script>
+</body>
+</html>

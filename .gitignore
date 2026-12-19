@@ -2,3 +2,10 @@
 /build/
 /out/
 /cmd/desktop/rsrc_*.syso
+/padrelay/android/build/
+/padrelay/android/.keystore/
+/padrelay/.webrtc-sdk/
+/padrelay/server/data/
+/padrelay/server/accounts.json*
+*.apk
+*.idsig

@@ -1,0 +1,103 @@
+<?xml version="1.0" encoding="utf-8"?>
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    package="com.padrelay.agent"
+    android:versionCode="48"
+    android:versionName="2.0.0-beta.2">
+
+    <!-- minSdk23：Redmi Note 4 (nikel / MT6797) 是 Android 6.0，root 主路径不需要
+         MediaProjection 授权；API26+ 的调用一律在 Java 里按 SDK_INT 分支降级。 -->
+    <uses-sdk android:minSdkVersion="23" android:targetSdkVersion="34" />    <uses-permission android:name="android.permission.INTERNET" />
+    <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PROJECTION" />
+    <!-- Android 14+：还没有投屏授权时不能用 mediaProjection 类型前台（要求 signature 权限），
+         服务冷启动/看门狗唤醒时先用 specialUse 顶着，拿到投影再切换类型。 -->
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_SPECIAL_USE" />
+    <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
+    <uses-permission android:name="android.permission.WAKE_LOCK" />
+    <uses-permission android:name="android.permission.CHANGE_WIFI_STATE" />
+    <uses-permission android:name="android.permission.ACCESS_WIFI_STATE" />
+    <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+    <uses-permission android:name="android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS" />
+    <!-- 应用自升级：装从自己服务器下好的 APK -->
+    <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
+    <!-- 无障碍服务被系统剔除后自行补回（装机脚本用 adb 授权，未授权则退回告警） -->
+    <uses-permission android:name="android.permission.WRITE_SECURE_SETTINGS" />
+
+    <queries>
+        <package android:name="com.kkrainbow.easytier" />
+    </queries>
+
+    <application android:label="@string/app_name"
+        android:icon="@mipmap/ic_launcher"
+        android:roundIcon="@mipmap/ic_launcher_round"
+        android:allowBackup="true"
+        android:usesCleartextTraffic="true"
+        android:supportsRtl="true">
+
+        <provider android:name=".ApkProvider"
+            android:authorities="com.padrelay.agent.apk"
+            android:exported="false"
+            android:grantUriPermissions="true" />
+
+        <!-- 首页自己画顶栏，不要再叠一条系统 ActionBar（之前截图里那个大号「PadRelay」就是它） -->
+        <activity android:name=".MainActivity" android:exported="true"
+            android:theme="@style/PadRelayTheme"
+            android:launchMode="singleTop">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity>
+
+        <!-- 远控画面页：去掉系统标题栏（HarmonyOS 会把 label 渲染成一大块「PadRelay 远控」），
+             WebView 从状态栏下方一直铺到屏底，画面占比最大化。 -->
+        <activity android:name=".ControlActivity" android:exported="false"
+            android:theme="@android:style/Theme.Material.NoActionBar"
+            android:configChanges="orientation|screenSize|keyboardHidden" />
+
+        <activity android:name=".SettingsActivity" android:exported="false"
+            android:label="被控端设置"
+            android:theme="@style/PadRelayTheme"
+            android:configChanges="orientation|screenSize|keyboardHidden" />
+
+        <service android:name=".AgentService" android:exported="false"
+            android:foregroundServiceType="mediaProjection|specialUse">
+            <property android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
+                android:value="remote-control agent: keepalive before projection granted" />
+        </service>
+
+        <service android:name=".InjectService" android:exported="true"
+            android:permission="android.permission.BIND_ACCESSIBILITY_SERVICE">
+            <intent-filter>
+                <action android:name="android.accessibilityservice.AccessibilityService" />
+            </intent-filter>
+            <meta-data android:name="android.accessibilityservice"
+                android:resource="@xml/accessibility" />
+        </service>
+
+        <receiver android:name=".CommandReceiver" android:exported="true"
+            android:enabled="true">
+            <intent-filter>
+                <action android:name="com.padrelay.agent.CMD_START" />
+                <action android:name="com.padrelay.agent.CMD_STOP" />
+            </intent-filter>
+        </receiver>
+
+        <receiver android:name=".BootReceiver" android:exported="true"
+            android:enabled="true">
+            <intent-filter>
+                <action android:name="android.intent.action.BOOT_COMPLETED" />
+                <action android:name="android.intent.action.LOCKED_BOOT_COMPLETED" />
+                <action android:name="android.intent.action.QUICKBOOT_POWERON" />
+                <action android:name="com.htc.intent.action.QUICKBOOT_POWERON" />
+                <action android:name="android.intent.action.MY_PACKAGE_REPLACED" />
+            </intent-filter>
+        </receiver>
+
+        <!-- 非 root 兜底：JobScheduler 持久化周期任务（15 分钟），由系统跨重启派发。
+             这是 su.d 失效、开机广播被拦时唯一还能把服务拉回来的路径。 -->
+        <service android:name=".HealJobService" android:exported="false"
+            android:permission="android.permission.BIND_JOB_SERVICE" />
+    </application>
+</manifest>

@@ -48,6 +48,9 @@ func Apply(m map[string]any) error {
 	if err := validate(e); err != nil {
 		return err
 	}
+	if err := guard(e); err != nil {
+		return err
+	}
 	if Hook != nil {
 		return Hook(e)
 	}

@@ -39,7 +39,7 @@ func windowsNamedVirtualKey(key string) (vk int, extended bool, ok bool) {
 		return 18, false, true
 	case "meta", "win", "super", "os":
 		return 91, true, true
-	case "home":
+	case "home", "key_home":
 		return 36, true, true
 	case "end":
 		return 35, true, true
@@ -47,6 +47,36 @@ func windowsNamedVirtualKey(key string) (vk int, extended bool, ok bool) {
 		return 33, true, true
 	case "pagedown":
 		return 34, true, true
+	case "capslock":
+		return 20, false, true
+	case "printscreen", "prtsc":
+		return 44, true, true
+	case "contextmenu", "apps":
+		return 93, true, true
+	case "f1":
+		return 112, false, true
+	case "f2":
+		return 113, false, true
+	case "f3":
+		return 114, false, true
+	case "f4":
+		return 115, false, true
+	case "f5":
+		return 116, false, true
+	case "f6":
+		return 117, false, true
+	case "f7":
+		return 118, false, true
+	case "f8":
+		return 119, false, true
+	case "f9":
+		return 120, false, true
+	case "f10":
+		return 121, false, true
+	case "f11":
+		return 122, false, true
+	case "f12":
+		return 123, false, true
 	}
 	return 0, false, false
 }
@@ -96,6 +126,26 @@ func windowsKeyEventFlags(extended, release bool) uint32 {
 func windowsExtendedKey(key string) bool {
 	_, extended, _ := windowsNamedVirtualKey(key)
 	return extended
+}
+
+// windowsMouseButtonFlags maps W3C MouseEvent.button (0=left, 1=middle, 2=right)
+// to Win32 MOUSEEVENTF_*DOWN / *UP flags.
+func windowsMouseButtonFlags(button int, release bool) uintptr {
+	var down uintptr
+	switch button {
+	case 0:
+		down = 0x0002 // MOUSEEVENTF_LEFTDOWN
+	case 1:
+		down = 0x0020 // MOUSEEVENTF_MIDDLEDOWN
+	case 2:
+		down = 0x0008 // MOUSEEVENTF_RIGHTDOWN
+	default:
+		return 0
+	}
+	if release {
+		return down << 1
+	}
+	return down
 }
 
 // windowsHorizontalWheelData converts the workbench's wheel delta into the

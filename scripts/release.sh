@@ -15,7 +15,7 @@ root=$(pwd)
 
 VERSION=${VERSION:-$(git describe --tags --match 'v[0-9]*' 2>/dev/null | sed 's/^v//' || true)}
 VERSION=${VERSION:-2.0.0-dev}
-PADRELAY_DIR=$(cd -- "${PADRELAY_DIR:-../padrelay}" && pwd)
+PADRELAY_DIR=$(cd -- "${PADRELAY_DIR:-./padrelay}" && pwd)
 OUT=$root/out/release
 SKIP_ANDROID=${SKIP_ANDROID:-}
 
@@ -77,6 +77,7 @@ if [[ -z $SKIP_ANDROID ]]; then
   (cd "$PADRELAY_DIR/android" && APK_OUT="$apk" bash build-apk.sh)
   mv "$PADRELAY_DIR/android/$apk" "$OUT/$apk"
   chmod 644 "$OUT/$apk"
+  rm -rf "$PADRELAY_DIR/android/build" "$PADRELAY_DIR/android/$apk.idsig"
 fi
 
 log "Checksums and notes"

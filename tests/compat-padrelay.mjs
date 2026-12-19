@@ -8,7 +8,7 @@ import { fileURLToPath } from 'node:url'
 // unmodified PadRelay 1.x server. The old repo is only copied; its source and
 // the live service stay untouched.
 const root = fileURLToPath(new URL('../', import.meta.url))
-const oldSrc = process.env.PADRELAY_SERVER || fileURLToPath(new URL('../../padrelay/server', import.meta.url))
+const oldSrc = process.env.PADRELAY_SERVER || fileURLToPath(new URL('../padrelay/server', import.meta.url))
 await mkdir(root + 'build', { recursive: true })
 const work = await mkdtemp(root + 'build/compat-padrelay-')
 const child = []

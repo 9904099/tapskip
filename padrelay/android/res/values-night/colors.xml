@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- 设计规范 tapskip/docs/design.md §2 深色主题。 -->
+<resources>
+    <color name="pr_bg">#0B0F14</color>
+    <color name="pr_surface">#141B24</color>
+    <color name="pr_surface2">#1B2430</color>
+    <color name="pr_line">#263241</color>
+    <color name="pr_text">#E8EEF6</color>
+    <color name="pr_text2">#A3B3C5</color>
+    <color name="pr_text3">#6C7E92</color>
+    <color name="pr_accent">#4C8DFF</color>
+    <color name="pr_accent_soft">#1A2B4A</color>
+    <color name="pr_ok">#3FBF7F</color>
+    <color name="pr_warn">#E0A95C</color>
+    <color name="pr_danger">#F26B6B</color>
+</resources>

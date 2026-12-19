@@ -68,12 +68,21 @@ func PointerArea() (Rect, bool) {
 	return pointerArea.rect, !pointerArea.rect.empty()
 }
 
-// MapPointer maps normalized coordinates (0–1) into the pointer area, or into
-// full when no area is set or it lies outside full. The result is clamped to
+// MapPointer maps normalized coordinates (0–1) into the shared window (window
+// mode), else the pointer area, else full (also when the area lies outside it). The result is clamped to
 // the chosen rectangle.
 func MapPointer(nx, ny float64, full Rect) (int, int) {
 	target := full
-	if area, ok := PointerArea(); ok {
+	if r, ok, windowMode := targetArea(); windowMode {
+		// Single-window mode: follow the window as it moves; never leave it.
+		if ok {
+			if full.empty() {
+				target = r
+			} else if clipped := r.intersect(full); !clipped.empty() {
+				target = clipped
+			}
+		}
+	} else if area, ok := PointerArea(); ok {
 		if full.empty() {
 			target = area
 		} else if clipped := area.intersect(full); !clipped.empty() {

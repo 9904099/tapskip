@@ -446,3 +446,91 @@ func drain(ch chan struct{}) {
 		}
 	}
 }
+
+func TestHostMousePadPinchAndVirtualKeyboard(t *testing.T) {
+	events := make(chan native.Event, 64)
+	oldHook := native.Hook
+	native.Hook = func(event native.Event) error {
+		events <- event
+		return nil
+	}
+	t.Cleanup(func() { native.Hook = oldHook })
+
+	relay := newH264Relay(t)
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	host, err := relay.client().StartHost(ctx, HostOptions{
+		ID: "pc-mouse-kbd", Width: 1280, Height: 720, AutoAllow: true,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer host.Stop()
+	<-relay.register
+	conn := <-relay.conn
+	_ = conn.WriteJSON(map[string]any{"t": "start"})
+
+	deadline := time.After(3 * time.Second)
+	// Right-click (button 2) and double-click (button 0).
+	_ = conn.WriteJSON(map[string]any{"t": "touch", "a": "click", "x": 0.4, "y": 0.6, "b": 2})
+	if d, u := nextEvent(t, events, deadline), nextEvent(t, events, deadline); d.Button != 2 || d.Phase != "down" || u.Button != 2 || u.Phase != "up" {
+		t.Fatalf("right click mismatch: %+v %+v", d, u)
+	}
+	_ = conn.WriteJSON(map[string]any{"t": "touch", "a": "dblclick", "x": 0.2, "y": 0.3})
+	for i := 0; i < 4; i++ {
+		if e := nextEvent(t, events, deadline); e.Action != "pointer" || e.Button != 0 {
+			t.Fatalf("dblclick step %d: %+v", i, e)
+		}
+	}
+
+	// 2D scroll2 (dx + dy).
+	_ = conn.WriteJSON(map[string]any{"t": "scroll2", "dx": -80, "dy": 160})
+	if w := nextEvent(t, events, deadline); w.Action != "wheel" || w.DeltaX != -80 || w.DeltaY != 160 {
+		t.Fatalf("2D wheel mismatch: %+v", w)
+	}
+
+	// Remote pinch -> move + Ctrl down + wheel + Ctrl up.
+	_ = conn.WriteJSON(map[string]any{"t": "pinch", "x": 0.5, "y": 0.5, "d1": 100, "d2": 150})
+	if mv := nextEvent(t, events, deadline); mv.Action != "pointer" || mv.Phase != "move" {
+		t.Fatalf("pinch move: %+v", mv)
+	}
+	if kd := nextEvent(t, events, deadline); kd.Key != "ctrl" || kd.Phase != "down" {
+		t.Fatalf("pinch ctrl down: %+v", kd)
+	}
+	if wh := nextEvent(t, events, deadline); wh.Action != "wheel" || wh.DeltaY <= 0 {
+		t.Fatalf("pinch zoom in wheel: %+v", wh)
+	}
+	if ku := nextEvent(t, events, deadline); ku.Key != "ctrl" || ku.Phase != "up" {
+		t.Fatalf("pinch ctrl up: %+v", ku)
+	}
+
+	// Virtual keyboard: chord "ctrl+c", mods array, F5, key_home, stateful Shift, power ignored.
+	_ = conn.WriteJSON(map[string]any{"t": "key", "k": "power"})
+	_ = conn.WriteJSON(map[string]any{"t": "key", "k": "ctrl+c"})
+	wantSeq := []struct{ key, phase string }{
+		{"ctrl", "down"}, {"c", "down"}, {"c", "up"}, {"ctrl", "up"},
+	}
+	for _, w := range wantSeq {
+		if e := nextEvent(t, events, deadline); e.Key != w.key || e.Phase != w.phase {
+			t.Fatalf("ctrl+c got %+v, want %+v", e, w)
+		}
+	}
+	_ = conn.WriteJSON(map[string]any{"t": "key", "k": "F5", "mods": []string{"alt"}})
+	wantAltF5 := []struct{ key, phase string }{
+		{"alt", "down"}, {"f5", "down"}, {"f5", "up"}, {"alt", "up"},
+	}
+	for _, w := range wantAltF5 {
+		if e := nextEvent(t, events, deadline); e.Key != w.key || e.Phase != w.phase {
+			t.Fatalf("alt+f5 got %+v, want %+v", e, w)
+		}
+	}
+	_ = conn.WriteJSON(map[string]any{"t": "key", "k": "key_home"})
+	if d, u := nextEvent(t, events, deadline), nextEvent(t, events, deadline); d.Key != "home" || u.Key != "home" {
+		t.Fatalf("key_home: %+v %+v", d, u)
+	}
+	_ = conn.WriteJSON(map[string]any{"t": "key", "k": "shift", "a": "down"})
+	_ = conn.WriteJSON(map[string]any{"t": "key", "k": "shift", "a": "up"})
+	if d, u := nextEvent(t, events, deadline), nextEvent(t, events, deadline); d.Key != "shift" || d.Phase != "down" || u.Key != "shift" || u.Phase != "up" {
+		t.Fatalf("stateful shift: %+v %+v", d, u)
+	}
+}

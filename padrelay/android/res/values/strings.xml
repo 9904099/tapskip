@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">PadRelay</string>
+    <string name="channel_name">PadRelay 常驻服务</string>
+    <string name="a11y_desc">PadRelay 触控注入：允许把远控端的触摸与按键操作作用到本机屏幕。</string>
+</resources>

@@ -12,7 +12,7 @@ import { fileURLToPath } from 'node:url'
 import { chromium } from 'playwright-core'
 
 const root = fileURLToPath(new URL('../', import.meta.url))
-const oldSrc = process.env.PADRELAY_SERVER || fileURLToPath(new URL('../../padrelay/server', import.meta.url))
+const oldSrc = process.env.PADRELAY_SERVER || fileURLToPath(new URL('../padrelay/server', import.meta.url))
 await mkdir(root + 'build', { recursive: true })
 const work = await mkdtemp(root + 'build/console-playback-')
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms))

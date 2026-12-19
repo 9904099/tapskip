@@ -44,25 +44,20 @@ func apply(e Event) error {
 		}
 		x, y := MapPointer(e.X, e.Y, Rect{Left: left, Top: top, Width: width, Height: height})
 		procSetCursorPos.Call(uintptr(int32(x)), uintptr(int32(y)))
-		var flags uintptr
-		switch e.Button {
-		case 0:
-			flags = 2
-		case 1:
-			flags = 8
-		case 2:
-			flags = 32
-		}
 		switch e.Phase {
 		case "down":
+			flags := windowsMouseButtonFlags(e.Button, false)
 			if flags == 0 {
 				return nil
 			}
 			windowsInput.buttons[e.Button] = true
 			procMouseEvent.Call(flags, 0, 0, 0, 0)
 		case "up", "cancel":
+			flags := windowsMouseButtonFlags(e.Button, true)
 			delete(windowsInput.buttons, e.Button)
-			procMouseEvent.Call(flags<<1, 0, 0, 0, 0)
+			if flags != 0 {
+				procMouseEvent.Call(flags, 0, 0, 0, 0)
+			}
 		case "move":
 		default:
 			return nil
@@ -140,16 +135,7 @@ func release() error {
 		delete(windowsInput.keys, key)
 	}
 	for button := range windowsInput.buttons {
-		var flags uintptr
-		switch button {
-		case 0:
-			flags = 4
-		case 1:
-			flags = 16
-		case 2:
-			flags = 64
-		}
-		if flags != 0 {
+		if flags := windowsMouseButtonFlags(button, true); flags != 0 {
 			procMouseEvent.Call(flags, 0, 0, 0, 0)
 		}
 		delete(windowsInput.buttons, button)

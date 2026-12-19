@@ -1,7 +1,7 @@
 # TapSkip 2.0 — PadRelay 1.x 兼容的 Windows PC 客户端
 # 常用：make deps → make check。环境配置见 scripts/setup-dev.sh 与 docs/development.md。
 
-PADRELAY_SERVER ?= $(abspath ../padrelay/server)
+PADRELAY_SERVER ?= $(abspath padrelay/server)
 export PADRELAY_SERVER
 
 # 版本：取最近的 v* 标签（例如 v2.0.0-beta.1），没有标签时为 2.0.0-dev
@@ -33,9 +33,10 @@ desktop:
 	sha256sum $(DESKTOP)
 	@echo "TapSkip Desktop $(VERSION)"
 
-# Go 单元测试（竞态检测）
+# Go 单元测试（竞态检测 + 内置 PadRelay 服务端单测）
 test:
 	go test -race -count=1 -cover $(GO_PKGS)
+	cd padrelay/server && GOTOOLCHAIN=local go test -count=1 ./...
 
 # 原生输入在真实 X11 窗口中的回归（Xvfb + xev + xdotool）
 test-x11:
@@ -45,11 +46,12 @@ test-x11:
 test-ui:
 	node tests/desktop-ui.mjs
 
-# 对未修改的 PadRelay 1.x 服务端做隔离联测（默认读取 ../padrelay/server）：
-# Go 客户端链路 + 界面编码的 H.264 在 PadRelay 网页控制台真实播放
+# 对内置 PadRelay 服务端与控制台做隔离联测：
+# Go 客户端链路 + 界面编码的 H.264 在网页控制台真实播放 + 缩放/鼠标盘/虚拟键盘端到端测试
 compat:
 	node tests/compat-padrelay.mjs
 	node tests/console-playback.mjs
+	node tests/console-interactions.mjs
 
 # 被控端编码吞吐量（1080p 动态画面，输出 fps 与码率；不计入 check）
 measure:

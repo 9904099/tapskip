@@ -1,8 +1,8 @@
 name: Release
 
-# Push a tag like v2.0.0-beta.1 to build and publish all test artifacts:
+# Push a tag like v2.0.0-beta.2 to build and publish all test artifacts:
 # Windows client, PadRelay Android APK (test-signed) and PadRelay relay
-# binaries. Tags with a "-" suffix are published as pre-releases.
+# binaries (with the upgraded web console). Tags with "-" are pre-releases.
 
 on:
   push:
@@ -10,14 +10,11 @@ on:
   workflow_dispatch:
     inputs:
       tag:
-        description: Existing tag to (re)build, e.g. v2.0.0-beta.1
+        description: Existing tag to (re)build, e.g. v2.0.0-beta.2
         required: true
 
 permissions:
   contents: write
-
-env:
-  PADRELAY_REF: main
 
 jobs:
   release:
@@ -35,13 +32,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           ref: ${{ steps.tag.outputs.tag }}
-          path: tapskip
-      - uses: actions/checkout@v4
-        with:
-          repository: 9904099/padrelay
-          ref: ${{ env.PADRELAY_REF }}
-          path: padrelay
-      - uses: ./tapskip/.github/actions/setup
+      - uses: ./.github/actions/setup
       - uses: actions/setup-java@v4
         with:
           distribution: temurin
@@ -51,17 +42,14 @@ jobs:
           yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses >/dev/null || true
           "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platforms;android-34" "build-tools;34.0.0" >/dev/null
       - name: make check
-        working-directory: tapskip
         run: make check
       - name: Build release artifacts
-        working-directory: tapskip
         env:
           VERSION: ${{ steps.tag.outputs.version }}
           PADRELAY_DIR: ${{ github.workspace }}/padrelay
         run: bash scripts/release.sh
       - name: Publish GitHub release
         id: publish
-        working-directory: tapskip
         env:
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ steps.tag.outputs.tag }}
@@ -83,8 +71,8 @@ jobs:
         with:
           name: release-debug
           path: |
-            tapskip/out/
-            tapskip/build/
+            out/
+            build/
           retention-days: 7
 
   report:

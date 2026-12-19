@@ -398,11 +398,21 @@ func (h *Host) handleControl(message map[string]any) {
 			h.sendLastSnapshot()
 			h.signal(HostSignal{Type: SignalSnapshot})
 		}
-	case "touch", "text", "scroll2", "key":
+	case "touch", "text", "scroll2", "pinch", "key":
 		if h.inputAllowed() {
 			h.applyInput(message)
 		}
 	}
+}
+
+func clampDelta(v, limit float64) float64 {
+	if v > limit {
+		return limit
+	}
+	if v < -limit {
+		return -limit
+	}
+	return v
 }
 
 func (h *Host) applyInput(message map[string]any) {
@@ -412,30 +422,62 @@ func (h *Host) applyInput(message map[string]any) {
 	case "text":
 		applyText(strVal(message["text"]))
 	case "scroll2":
-		dy := floatVal(message["dy"])
-		if dy > 2000 {
-			dy = 2000
+		dy := clampDelta(floatVal(message["dy"]), 2000)
+		dx := clampDelta(floatVal(message["dx"]), 2000)
+		if dy != 0 || dx != 0 {
+			_ = native.Apply(map[string]any{"action": "wheel", "deltaY": dy, "deltaX": dx})
 		}
-		if dy < -2000 {
-			dy = -2000
-		}
-		if dy != 0 {
-			_ = native.Apply(map[string]any{"action": "wheel", "deltaY": dy, "deltaX": 0.0})
-		}
+	case "pinch":
+		handlePinch(message)
 	case "key":
-		applyKey(strVal(message["k"]))
+		handleKeyMessage(message)
 	}
 }
 
 func (h *Host) handleTouch(message map[string]any) {
 	phase := strVal(message["a"])
-	if phase != "down" && phase != "move" && phase != "up" && phase != "cancel" {
+	button := int(floatVal(message["b"]))
+	if button < 0 || button > 2 {
+		button = 0
+	}
+	x, y := floatVal(message["x"]), floatVal(message["y"])
+	click := func() {
+		_ = native.Apply(map[string]any{"action": "pointer", "phase": "down", "x": x, "y": y, "button": button})
+		_ = native.Apply(map[string]any{"action": "pointer", "phase": "up", "x": x, "y": y, "button": button})
+	}
+	switch phase {
+	case "down", "move", "up", "cancel":
+		_ = native.Apply(map[string]any{
+			"action": "pointer", "phase": phase,
+			"x": x, "y": y, "button": button,
+		})
+	case "click":
+		click()
+	case "dblclick":
+		click()
+		click()
+	}
+}
+
+// handlePinch maps a remote two-finger pinch/spread to Ctrl+Wheel zoom on PC.
+func handlePinch(message map[string]any) {
+	d1, d2 := floatVal(message["d1"]), floatVal(message["d2"])
+	if d1 <= 0 || d2 <= 0 {
 		return
 	}
-	_ = native.Apply(map[string]any{
-		"action": "pointer", "phase": phase,
-		"x": floatVal(message["x"]), "y": floatVal(message["y"]), "button": 0,
-	})
+	dy := clampDelta((d2/d1-1)*360, 1200)
+	if dy > -20 && dy < 20 {
+		return
+	}
+	if _, hasX := message["x"]; hasX {
+		_ = native.Apply(map[string]any{
+			"action": "pointer", "phase": "move",
+			"x": floatVal(message["x"]), "y": floatVal(message["y"]), "button": 0,
+		})
+	}
+	_ = native.Apply(map[string]any{"action": "key", "phase": "down", "key": "ctrl", "down": true})
+	_ = native.Apply(map[string]any{"action": "wheel", "deltaY": dy, "deltaX": 0.0})
+	_ = native.Apply(map[string]any{"action": "key", "phase": "up", "key": "ctrl", "down": false})
 }
 
 func applyText(text string) {
@@ -463,33 +505,136 @@ func applyText(text string) {
 	}
 }
 
-func tapKey(key string) {
-	_ = native.Apply(map[string]any{"action": "key", "phase": "down", "key": key, "down": true})
-	_ = native.Apply(map[string]any{"action": "key", "phase": "up", "key": key, "down": false})
+func setKey(key string, down bool) {
+	phase := "up"
+	if down {
+		phase = "down"
+	}
+	_ = native.Apply(map[string]any{"action": "key", "phase": phase, "key": key, "down": down})
 }
 
-func applyKey(key string) {
-	switch strings.ToLower(strings.TrimSpace(key)) {
-	case "back":
-		tapKey("escape")
-		return
+func tapKey(key string) {
+	setKey(key, true)
+	setKey(key, false)
+}
+
+func normalizeModifier(mod string) string {
+	switch strings.ToLower(strings.TrimSpace(mod)) {
+	case "ctrl", "control":
+		return "ctrl"
+	case "alt":
+		return "alt"
+	case "shift":
+		return "shift"
+	case "win", "meta", "super", "os", "cmd":
+		return "win"
+	}
+	return ""
+}
+
+// resolveHostKey maps a wire key name to a safe native key name, or "" if
+// disallowed (e.g. "power" never sleeps the Windows host).
+func resolveHostKey(raw string) string {
+	trimmed := strings.TrimSpace(raw)
+	if len(trimmed) == 1 && trimmed[0] >= 0x20 && trimmed[0] <= 0x7e {
+		if trimmed == " " {
+			return "space"
+		}
+		return strings.ToLower(trimmed)
+	}
+	key := strings.ToLower(trimmed)
+	switch key {
+	case "power", "wake", "vol_up", "vol_down":
+		return ""
+	case "back", "esc":
+		return "escape"
 	case "home":
-		tapKey("win")
+		return "win"
+	case "key_home", "nav_home":
+		return "home"
+	case "left":
+		return "arrowleft"
+	case "right":
+		return "arrowright"
+	case "up":
+		return "arrowup"
+	case "down":
+		return "arrowdown"
+	case "prtsc":
+		return "printscreen"
+	case "apps":
+		return "contextmenu"
+	case "ctrl", "control":
+		return "ctrl"
+	case "meta", "super", "os", "cmd":
+		return "win"
+	case "enter", "escape", "tab", "backspace", "delete", "insert", "space",
+		"arrowleft", "arrowright", "arrowup", "arrowdown", "end", "pageup", "pagedown",
+		"capslock", "printscreen", "contextmenu", "alt", "shift", "win",
+		"f1", "f2", "f3", "f4", "f5", "f6", "f7", "f8", "f9", "f10", "f11", "f12":
+		return key
+	}
+	return ""
+}
+
+func handleKeyMessage(message map[string]any) {
+	raw := strings.TrimSpace(strVal(message["k"]))
+	if raw == "" {
 		return
-	case "recents":
-		_ = native.Apply(map[string]any{"action": "key", "phase": "down", "key": "alt", "down": true})
+	}
+	phase := strings.ToLower(strings.TrimSpace(strVal(message["a"])))
+	if phase == "down" || phase == "up" {
+		if mapped := resolveHostKey(raw); mapped != "" {
+			setKey(mapped, phase == "down")
+		}
+		return
+	}
+	if strings.EqualFold(raw, "recents") {
+		setKey("alt", true)
 		tapKey("tab")
-		_ = native.Apply(map[string]any{"action": "key", "phase": "up", "key": "alt", "down": false})
+		setKey("alt", false)
 		return
-	case "power":
-		// Never let an old control button put the Windows host to sleep.
+	}
+	var mods []string
+	seenMod := map[string]bool{}
+	addMod := func(m string) {
+		if norm := normalizeModifier(m); norm != "" && !seenMod[norm] {
+			seenMod[norm] = true
+			mods = append(mods, norm)
+		}
+	}
+	if list, ok := message["mods"].([]any); ok {
+		for _, item := range list {
+			addMod(strVal(item))
+		}
+	}
+	// Support chord strings like "ctrl+c", "ctrl+shift+z", "alt+f4", "win+d"
+	// while keeping literal "+" as a single-character key.
+	mainRaw := raw
+	if len(raw) > 1 && strings.Contains(raw, "+") {
+		parts := strings.Split(raw, "+")
+		mainRaw = parts[len(parts)-1]
+		if mainRaw == "" && len(parts) >= 2 && parts[len(parts)-2] == "" {
+			// e.g. "ctrl++" -> modifier ctrl + key "+"
+			mainRaw = "+"
+			parts = parts[:len(parts)-1]
+		}
+		for _, p := range parts[:len(parts)-1] {
+			if p != "" {
+				addMod(p)
+			}
+		}
+	}
+	mapped := resolveHostKey(mainRaw)
+	if mapped == "" {
 		return
-	case "esc":
-		tapKey("escape")
-		return
-	case "enter", "escape", "tab", "backspace", "delete", "space",
-		"arrowleft", "arrowright", "arrowup", "arrowdown", "end", "pageup", "pagedown":
-		tapKey(strings.ToLower(strings.TrimSpace(key)))
+	}
+	for _, m := range mods {
+		setKey(m, true)
+	}
+	tapKey(mapped)
+	for i := len(mods) - 1; i >= 0; i-- {
+		setKey(mods[i], false)
 	}
 }
 

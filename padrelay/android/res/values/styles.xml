@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- 首页 / 设置页主题：浅色，系统深色模式下由 values-night 覆盖。界面本身仍在 Java 里绘制（Ui.java），
+     主题只负责窗口底色、状态栏和系统控件（光标、进度条、Toast）的配色。 -->
+<resources>
+    <style name="PadRelayTheme" parent="@android:style/Theme.Material.Light.NoActionBar">
+        <item name="android:colorAccent">@color/pr_accent</item>
+        <item name="android:colorPrimary">@color/pr_accent</item>
+        <item name="android:colorPrimaryDark">@color/pr_bg</item>
+        <item name="android:colorControlActivated">@color/pr_accent</item>
+        <item name="android:windowBackground">@color/pr_bg</item>
+        <item name="android:statusBarColor">@color/pr_bg</item>
+        <item name="android:windowLightStatusBar">true</item>
+        <item name="android:textColorHint">@color/pr_text3</item>
+    </style>
+</resources>

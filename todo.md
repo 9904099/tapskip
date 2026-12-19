@@ -27,6 +27,11 @@
 
 ## 已完成
 
+- [x] **2026-12-19 全端界面焕新 + PC 单窗口被控 + 多指手势 / 放大缩小 / 鼠标操作盘 / 虚拟键盘**：
+  - 建立三端统一界面规范 [docs/design.md](docs/design.md)，完成 Windows 客户端、PadRelay 网页（首页与控制台）、Android 客户端（`Ui.java` + DayNight 主题）视觉与交互升级；并将 `padrelay/{server,android}` 纳入本仓库统一构建测试。
+  - PC 被控新增**单个窗口**模式（`internal/native/target*.go`、`match_window.go`）：DWM 窗口坐标实时跟踪、前台进程校验与激活、拦截 `Win` / `Alt+Tab` / `Alt+Esc` / `Ctrl+Esc` 等切出窗口按键。
+  - 控制台与双端宿主新增：1/2/3 指手势、100%–400% 本地画面缩放平移 + 远端捏合缩放（PC `Ctrl+滚轮` / Android 双指）、可拖动悬浮**鼠标操作盘**（触控板虚拟光标、左右中键、双击、拖拽锁、独立滚轮条）、完整**屏幕虚拟键盘**（粘滞/锁定修饰键、动态上档 QWERTY、长按连发、`F1–F12`、中文上屏栏、物理键盘直通）；修复 Windows 右键与中键 `MOUSEEVENTF_*` 映射顺序。
+  - 验证：`make check`（含 `target_test`、`host_test`、`desktop-ui.mjs`、`compat-padrelay.mjs`、`console-playback.mjs`、`console-interactions.mjs`）全部通过；`scripts/release.sh` 三端打包通过。
 - [x] **2026-12-19 T10 CI 与发布**：PR / main 上跑 `make check`；推送 `v*` 标签后自动打包 Windows EXE、PadRelay Android 测试版 APK、PadRelay 中继（4 个平台），发布 GitHub Release；结果写入 `ci-status` 分支。测试与开发通过 PR 交互（CONTRIBUTING、PR 模板、测试报告模板）。本地验证：`scripts/release.sh` 产出全部 7 个文件，APK 测试签名校验通过，中继压缩包解开即可运行
 
 - [x] **2026-12-19 T5 每场本机确认**：每次有控制端连入（`start`）都弹窗确认，30 秒不处理自动拒绝；确认前 Go 侧丢弃全部远程输入，界面只发送「等待确认 / 已拒绝」提示画面（缩略图同样处理）；每次 `stop` 或重连都撤销授权；可以在本机取消勾选，改为无人值守。需要确认时窗口会自动弹到前台。验证：`host_test`（批准前输入计数被丢弃、撤销会释放、新场次重新询问）、`make test-ui`、`tests/console-playback.mjs`（批准前 PadRelay 控制台只显示提示画面，批准后显示真实屏幕）
