@@ -57,6 +57,9 @@ log "项目依赖 (npm ci + go mod download)"
 make deps
 go mod verify
 
+log "go-winres（Windows 资源）"
+go install github.com/tc-hib/go-winres@v0.3.3
+
 log "浏览器 (Playwright Chrome for Testing + headless shell)"
 (cd frontend && npx playwright-core install chromium && npx playwright-core install-deps chromium >/dev/null)
 shell=$(ls -d "$HOME"/.cache/ms-playwright/chromium_headless_shell-*/chrome-headless-shell-linux64/chrome-headless-shell | sort -V | tail -1)

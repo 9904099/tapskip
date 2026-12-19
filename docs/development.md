@@ -30,6 +30,9 @@ tapskip/
 │   ├── measure-host.mjs       被控端编码吞吐量测量
 │   └── compat-padrelay.mjs    对未修改的 PadRelay 服务端联测
 ├── scripts/setup-dev.sh       一键配置开发环境
+├── scripts/release.sh         打包三端发布产物（本地 / CI 共用）
+├── release/                   发布说明模板、Android 测试签名
+├── .github/                   CI、Release 工作流、PR 模板
 └── docs/
     ├── product.md             产品文档
     ├── architecture.md        技术架构
@@ -59,6 +62,7 @@ sudo bash scripts/setup-dev.sh        # SKIP_ANDROID=1 可跳过 Android SDK
 | 组件 | 版本 / 位置 | 用途 |
 | --- | --- | --- |
 | Go | 1.24.x，`/usr/local/go` | 构建、测试；`-race` 需要 gcc |
+| go-winres | v0.3.3，`~/go/bin` | 生成 Windows 图标、版本信息、DPI 清单 |
 | Node.js / npm | 24 / 11 | 端到端测试 |
 | Chromium | Playwright 1.58.2 自带的 Chrome headless shell，`/usr/bin/chromium` 为软链接 | 界面测试（支持 H.264 WebCodecs）。可以用 `CHROMIUM_PATH` 换成别的浏览器 |
 | Xvfb、xev、xdotool | apt | X11 输入实测 |
@@ -100,6 +104,11 @@ cd ../padrelay/server && go build -o /tmp/padrelay . && \
 
 ## 6. 发布与真机测试
 
-- `out/TapSkip-Desktop-x64.exe` 未签名，目标机需要 WebView2 Runtime（Windows 11 自带）。
-- 真机验收按 [acceptance.md](acceptance.md) 执行，结果写回 [todo.md](../todo.md)。
+流程见 [CONTRIBUTING](../CONTRIBUTING.md)。要点：
+
+- 推送 `v*` 标签后，[release.yml](../.github/workflows/release.yml) 会跑 `make check`，然后执行 [scripts/release.sh](../scripts/release.sh) 打包三端，并发布 GitHub Release。本地也可以运行同一个脚本：`VERSION=2.0.0-beta.1 bash scripts/release.sh`，产物在 `out/release/`。
+- Windows EXE 未签名，目标机需要 WebView2 Runtime（Windows 11 自带）。
+- PadRelay Android APK 使用 [release/android-test-signing](../release/android-test-signing) 中的**测试密钥**签名：测试版之间可以覆盖安装，但和官方 PadRelay 签名不同，已装官方版的设备要先卸载。正式发布必须换成官方密钥，并且不能把正式密钥放进仓库。
+- 每次 CI / Release 的结果写入 `ci-status` 分支（`git fetch origin ci-status && git show FETCH_HEAD:ci.md`）。
+- 测试结论以 `docs/test-reports/` 下的文件为准；PR 里的分支可以用 `git fetch origin 'refs/pull/*/head:refs/remotes/pr/*'` 拉取。
 - 在用户确认之前，不对现网 PadRelay 服务、账号或签名做任何改动。

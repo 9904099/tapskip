@@ -1,0 +1,62 @@
+name: CI
+
+# Full regression on every pull request and on main: Go race tests, X11 input,
+# desktop UI, PadRelay compatibility (Go client + console playback), Windows
+# build. The PadRelay sources come from the public padrelay repository.
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+env:
+  PADRELAY_REF: main
+
+jobs:
+  check:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          path: tapskip
+      - uses: actions/checkout@v4
+        with:
+          repository: 9904099/padrelay
+          ref: ${{ env.PADRELAY_REF }}
+          path: padrelay
+      - uses: ./tapskip/.github/actions/setup
+      - name: make check
+        working-directory: tapskip
+        run: make check
+      - name: Upload Windows build
+        uses: actions/upload-artifact@v4
+        with:
+          name: TapSkip-Desktop-x64-${{ github.sha }}
+          path: tapskip/out/TapSkip-Desktop-x64.exe
+          retention-days: 14
+
+  report:
+    # Pushes a one-line result to the ci-status branch so the result can be
+    # read with plain git (the repository is private).
+    if: always() && github.event_name == 'push'
+    needs: check
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+      - name: Record result
+        env:
+          RESULT: ${{ needs.check.result }}
+        run: |
+          bash .github/scripts/ci-status.sh ci.md \
+            "CI ${RESULT} · ${GITHUB_REF_NAME} @ ${GITHUB_SHA::7} · $(date -u +%FT%TZ) · ${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}"

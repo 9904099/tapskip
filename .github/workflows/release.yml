@@ -1,0 +1,103 @@
+name: Release
+
+# Push a tag like v2.0.0-beta.1 to build and publish all test artifacts:
+# Windows client, PadRelay Android APK (test-signed) and PadRelay relay
+# binaries. Tags with a "-" suffix are published as pre-releases.
+
+on:
+  push:
+    tags: ['v*']
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Existing tag to (re)build, e.g. v2.0.0-beta.1
+        required: true
+
+permissions:
+  contents: write
+
+env:
+  PADRELAY_REF: main
+
+jobs:
+  release:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    outputs:
+      url: ${{ steps.publish.outputs.url }}
+    steps:
+      - name: Resolve tag
+        id: tag
+        run: |
+          tag="${{ github.event.inputs.tag || github.ref_name }}"
+          echo "tag=$tag" >> "$GITHUB_OUTPUT"
+          echo "version=${tag#v}" >> "$GITHUB_OUTPUT"
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ steps.tag.outputs.tag }}
+          path: tapskip
+      - uses: actions/checkout@v4
+        with:
+          repository: 9904099/padrelay
+          ref: ${{ env.PADRELAY_REF }}
+          path: padrelay
+      - uses: ./tapskip/.github/actions/setup
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - name: Android SDK packages
+        run: |
+          yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses >/dev/null || true
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platforms;android-34" "build-tools;34.0.0" >/dev/null
+      - name: make check
+        working-directory: tapskip
+        run: make check
+      - name: Build release artifacts
+        working-directory: tapskip
+        env:
+          VERSION: ${{ steps.tag.outputs.version }}
+          PADRELAY_DIR: ${{ github.workspace }}/padrelay
+        run: bash scripts/release.sh
+      - name: Publish GitHub release
+        id: publish
+        working-directory: tapskip
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ steps.tag.outputs.tag }}
+          VERSION: ${{ steps.tag.outputs.version }}
+        run: |
+          pre=""
+          [[ "$VERSION" == *-* ]] && pre="--prerelease"
+          files=$(find out/release -maxdepth 1 -type f ! -name release-notes.md | sort)
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" $files --clobber
+            gh release edit "$TAG" --notes-file out/release/release-notes.md $pre
+          else
+            gh release create "$TAG" $files --title "TapSkip $VERSION" --notes-file out/release/release-notes.md $pre --verify-tag
+          fi
+          echo "url=$(gh release view "$TAG" --json url -q .url)" >> "$GITHUB_OUTPUT"
+      - name: Keep artifacts on failure
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: release-debug
+          path: |
+            tapskip/out/
+            tapskip/build/
+          retention-days: 7
+
+  report:
+    if: always()
+    needs: release
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - name: Record result
+        env:
+          RESULT: ${{ needs.release.result }}
+          URL: ${{ needs.release.outputs.url }}
+          TAG: ${{ github.event.inputs.tag || github.ref_name }}
+        run: |
+          bash .github/scripts/ci-status.sh release.md \
+            "Release ${RESULT} · ${TAG} · $(date -u +%FT%TZ) · ${URL:-no release} · ${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}"

@@ -5,6 +5,10 @@
 > [!IMPORTANT]
 > **当前状态：2.0 开发中，暂不交测。** Windows 客户端已能登录 PadRelay、列出设备、在窗口内打开控制台，并能以被控端身份上线（H.264 实时画面，不支持时回退快照）。Windows 与 Android 真机尚未验收。进度见 [todo.md](todo.md)。
 
+## 下载测试
+
+从 [Releases](https://github.com/9904099/tapskip/releases) 下载：Windows 客户端、PadRelay Android 测试版 APK、PadRelay 中继。测试结论通过 Pull Request 提交，流程见 [CONTRIBUTING](CONTRIBUTING.md)。
+
 ## 快速开始
 
 ```bash
@@ -25,6 +29,8 @@ make check                         # 完整回归 + 构建 out/TapSkip-Desktop-x
 | [开发指南](docs/development.md) | 接手须知、目录结构、环境、命令、代码约定 |
 | [验收计划](docs/acceptance.md) | 2.0 真机验收用例与测量口径 |
 | [待办](todo.md) | 当前任务、优先级与完成证据 |
+| [协作流程](CONTRIBUTING.md) | 发布 → 测试 → PR 的流程、分支约定 |
+| [测试报告](docs/test-reports/README.md) | 各版本真机测试结论 |
 
 ## 目录
 
@@ -33,7 +39,9 @@ cmd/desktop/        Windows 客户端（Wails 入口 + 嵌入界面 ui/）
 internal/padrelay/  PadRelay 1.x 客户端（登录、设备、被控设备通道）
 internal/native/    系统输入（Windows SendInput / Linux 测试后端）
 tests/              端到端测试（界面、PadRelay 联测）
-scripts/            开发环境配置
+scripts/            开发环境配置、发布打包（release.sh）
+release/            发布说明模板、Android 测试签名
+.github/            CI、Release 工作流和 PR 模板
 docs/               文档；docs/archive/ 为历史资料
 ```
 
