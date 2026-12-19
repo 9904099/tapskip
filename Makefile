@@ -1,62 +1,50 @@
-.PHONY: all deps web offline windows test check live android check-live measure-live check-legacy-directory check-padrelay-client
+# TapSkip 2.0 — PadRelay 1.x 兼容的 Windows PC 客户端
+# 常用：make deps → make check。环境配置见 scripts/setup-dev.sh 与 docs/development.md。
 
-all: offline windows
+PADRELAY_SERVER ?= $(abspath ../padrelay/server)
+export PADRELAY_SERVER
+
+GO_PKGS  := ./internal/...
+DESKTOP  := out/TapSkip-Desktop-x64.exe
+WIN_TAGS := desktop,production
+
+.PHONY: all deps desktop test test-x11 test-ui compat vet check clean
+
+all: desktop
 
 deps:
-	npm --prefix frontend ci --no-fund --no-audit
+	npm --prefix tests ci --no-fund --no-audit
 	go mod download
 
-web:
-	npm --prefix frontend run build
-
-offline: web
-	mkdir -p build out
-	GOOS=js GOARCH=wasm go build -trimpath -buildvcs=false -ldflags='-s -w' -o build/lab.wasm ./cmd/preview
-	node scripts/offline.mjs
-
-windows: web
+# Windows x64 单文件客户端（需目标机安装 WebView2 Runtime）
+desktop:
 	mkdir -p out
-	CGO_ENABLED=0 GOOS=windows GOARCH=amd64 go build -trimpath -buildvcs=false -tags desktop,production -ldflags='-s -w -H windowsgui' -o out/TapSkip-Windows-x64.exe .
+	CGO_ENABLED=0 GOOS=windows GOARCH=amd64 go build -mod=readonly -trimpath -buildvcs=false \
+	  -tags $(WIN_TAGS) -ldflags='-s -w -H windowsgui' -o $(DESKTOP) ./cmd/desktop
+	sha256sum $(DESKTOP)
 
+# Go 单元测试（竞态检测）
 test:
-	go test -race -cover ./internal/lab
-	go vet ./internal/lab
+	go test -race -count=1 -cover $(GO_PKGS)
 
-check: all test
-	npm --prefix frontend test
-	CGO_ENABLED=0 GOOS=windows GOARCH=amd64 go vet -tags desktop,production .
+# 原生输入在真实 X11 窗口中的回归（Xvfb + xev + xdotool）
+test-x11:
+	xvfb-run -a -s "-screen 0 640x360x24" go test -count=1 -run X11 -v ./internal/native
+
+# 桌面界面（假 Wails 绑定 + Chromium）
+test-ui:
+	node tests/desktop-ui.mjs
+
+# 对未修改的 PadRelay 1.x 服务端做隔离联测（默认读取 ../padrelay/server）
+compat:
+	node tests/compat-padrelay.mjs
+
+vet:
+	go vet $(GO_PKGS)
+	GOOS=windows go vet -tags $(WIN_TAGS) ./cmd/desktop $(GO_PKGS)
 	go mod verify
-	sha256sum out/TapSkip-Lab.html out/TapSkip-Windows-x64.exe
 
-# The live workspace has a separate build graph. Preserve the offline lab.
-live:
-	npm --prefix frontend run build:live
-	bash scripts/desktop2.sh
+check: vet test test-x11 test-ui compat desktop
 
-android:
-	bash android/build.sh
-
-check-live: live
-	go test -race -count=1 -cover ./internal/... ./cmd/desk2
-	go vet ./internal/... ./cmd/desk2
-	go mod verify
-	node frontend/tests/legacy.mjs
-	node frontend/tests/video.mjs
-	npm --prefix frontend run test:live
-	go build -o build/bridge2 ./cmd/bridge2
-	xvfb-run -a -s "-screen 0 640x360x24" node frontend/tests/system-bridge.mjs
-	xvfb-run -a -s "-screen 0 640x360x24" node frontend/tests/system.mjs
-	xvfb-run -a -s "-screen 0 640x360x24" node frontend/tests/bridge-system.mjs
-
-check-legacy-directory:
-	node scripts/compat-legacy-directory.mjs
-
-check-padrelay-client:
-	node scripts/compat-padrelay-pc-client.mjs
-
-measure-live: live
-	node frontend/tests/measure.mjs 30
-	node frontend/tests/continuity.mjs
-
-soak-board:
-	node frontend/tests/soak.mjs --seconds 60
+clean:
+	rm -rf build out
