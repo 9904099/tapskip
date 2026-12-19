@@ -22,13 +22,7 @@ const hostHelp = $('#host-help')
 let loggedIn = false
 let refreshing = false
 let refreshTimer = 0
-let hostOn = false
-let hostStream = null
-let hostVideo = null
-let hostCanvas = null
-let hostContext = null
-let hostTimer = 0
-let hostBusy = false
+let host = null // active host session, see startHost()
 
 const defaultHostHelp = '默认关闭。开启后，这台 Windows 电脑会以被控端身份上线，同账号设备可以在自己的设备列表中选择它。'
 
@@ -54,16 +48,20 @@ function loginLocked(locked) {
   passwordInput.disabled = locked
 }
 
-function setHostUI(on, info) {
-  hostOn = on
+function setHostUI(on, info, watching = false) {
   hostToggle.textContent = on ? '停止被控' : '允许被控'
   hostToggle.classList.toggle('danger', on)
   hostToggle.classList.toggle('secondary', !on)
-  modeBadge.textContent = on ? '控制端 · 被控中' : '控制端'
+  modeBadge.textContent = on ? (watching ? '控制端 · 正在被控制' : '控制端 · 被控中') : '控制端'
   modeBadge.classList.toggle('hosting', on)
-  hostHelp.textContent = on && info
-    ? `本机正在作为被控端上线：${info.name}（${info.id}），同账号设备可在设备列表中选择它。`
-    : defaultHostHelp
+  hostToggle.dataset.mode = on && info ? (info.h264 ? 'h264' : 'jpeg') : ''
+  if (!on || !info) {
+    hostHelp.textContent = defaultHostHelp
+    return
+  }
+  const mode = info.h264 ? 'H.264 实时画面' : '快照模式（当前环境不支持 H.264 编码）'
+  const state = watching ? '有设备正在观看和操作本机。' : '同账号设备可在设备列表中选择它。'
+  hostHelp.textContent = `本机已作为被控端上线：${info.name}（${info.id}），${mode}。${state}`
 }
 
 function renderDevices(view) {
@@ -131,35 +129,300 @@ function backToDevices() {
   refreshDevices()
 }
 
-async function captureHostFrame() {
-  if (!hostOn || hostBusy || !hostVideo || !hostCanvas || hostVideo.readyState < 2) return
-  hostBusy = true
+// ---------------------------------------------------------------- 被控端
+// The Go side registers this PC on the PadRelay device channel and forwards
+// relay requests as `padrelay:host` events (start / stop / keyframe / quality /
+// snapshot / closed). H.264 is encoded here with WebCodecs and sent to Go one
+// Annex B access unit at a time; without WebCodecs the host falls back to JPEG
+// snapshots.
+
+const HOST_EVENT = 'padrelay:host'
+const H264_CODEC = 'avc1.42E028' // constrained baseline, level 4.0 (≤ 1920×1080)
+const H264_MAX_EDGE = 1920
+const H264_MIN_EDGE = 360
+const JPEG_MAX_EDGE = 1280
+const JPEG_INTERVAL_MS = 450
+const KEY_INTERVAL_MS = 2000
+const MAX_PENDING_SENDS = 6
+const QUALITY = {
+  low: { bitrate: 1_200_000, fps: 20 },
+  mid: { bitrate: 3_000_000, fps: 24 },
+  high: { bitrate: 6_000_000, fps: 30 },
+}
+
+function evenSize(width, height, maxEdge) {
+  const scale = Math.min(1, maxEdge / Math.max(width, height))
+  return {
+    width: Math.max(2, Math.round((width * scale) / 2) * 2),
+    height: Math.max(2, Math.round((height * scale) / 2) * 2),
+  }
+}
+
+function encoderConfig(width, height, level) {
+  const q = QUALITY[level] || QUALITY.mid
+  return {
+    codec: H264_CODEC,
+    width,
+    height,
+    bitrate: q.bitrate,
+    framerate: q.fps,
+    latencyMode: 'realtime',
+    avc: { format: 'annexb' },
+  }
+}
+
+async function h264Supported(width, height) {
+  if (typeof VideoEncoder === 'undefined' || typeof VideoFrame === 'undefined') return false
   try {
-    hostContext.drawImage(hostVideo, 0, 0, hostCanvas.width, hostCanvas.height)
-    const image = hostCanvas.toDataURL('image/jpeg', 0.6)
+    const result = await VideoEncoder.isConfigSupported(encoderConfig(width, height, 'mid'))
+    return !!result.supported
+  } catch {
+    return false
+  }
+}
+
+function toBase64(bytes) {
+  let text = ''
+  for (let i = 0; i < bytes.length; i += 0x8000) {
+    text += String.fromCharCode.apply(null, bytes.subarray(i, i + 0x8000))
+  }
+  return btoa(text)
+}
+
+function drawHostFrame(source) {
+  host.context.drawImage(source, 0, 0, host.canvas.width, host.canvas.height)
+}
+
+async function sendHostSnapshot() {
+  if (!host || host.snapBusy || host.video.readyState < 2) return
+  const current = host
+  current.snapBusy = true
+  try {
+    const canvas = document.createElement('canvas')
+    const size = evenSize(current.video.videoWidth, current.video.videoHeight, JPEG_MAX_EDGE)
+    canvas.width = size.width
+    canvas.height = size.height
+    canvas.getContext('2d', { alpha: false }).drawImage(current.video, 0, 0, size.width, size.height)
+    const image = canvas.toDataURL('image/jpeg', 0.6)
     const comma = image.indexOf(',')
     if (comma < 0) throw new Error('屏幕快照编码失败')
     await window.go.main.Desktop.PadRelayHostSnapshot(image.slice(comma + 1))
   } catch (error) {
-    if (hostOn) {
+    if (host === current) {
       await stopHost()
       setMessage(String(error))
     }
   } finally {
-    hostBusy = false
+    current.snapBusy = false
+  }
+}
+
+// Video sends are chained so access units reach Go in encoder order. When Go
+// falls behind, drop frames until the next keyframe instead of queueing.
+function queueVideo(current, bytes, key) {
+  if (current.dropUntilKey && !key) return
+  if (current.pending >= MAX_PENDING_SENDS) {
+    current.dropUntilKey = true
+    current.forceKey = true
+    return
+  }
+  if (key) current.dropUntilKey = false
+  current.pending++
+  current.frames++
+  const data = toBase64(bytes)
+  current.sending = current.sending
+    .then(() => (host === current ? window.go.main.Desktop.PadRelayHostVideo(data) : undefined))
+    .catch(async (error) => {
+      if (host === current) {
+        await stopHost()
+        setMessage(String(error))
+      }
+    })
+    .finally(() => {
+      current.pending--
+    })
+}
+
+// Encode `frame` (a VideoFrame already at the encoder size) or, without one,
+// the canvas holding the latest scaled picture.
+function encodeHostCanvas(forceKey, frame = null) {
+  const current = host
+  if (!current || !current.encoder || current.encoder.state !== 'configured') return
+  const now = performance.now()
+  const key = forceKey || current.forceKey || now - current.lastKey >= KEY_INTERVAL_MS
+  if (!key && current.encoder.encodeQueueSize > 2) return
+  const owned = frame ? null : new VideoFrame(current.canvas, { timestamp: Math.round(now * 1000) })
+  try {
+    current.encoder.encode(frame || owned, { keyFrame: key })
+  } finally {
+    if (owned) owned.close()
+  }
+  current.lastEncode = now
+  if (key) {
+    current.lastKey = now
+    current.forceKey = false
+  }
+}
+
+function encodeHostSource(source) {
+  if (!host || !host.encoder) return
+  // Pace on an ideal timeline so the average rate matches the target fps even
+  // when capture frames arrive at a different cadence (e.g. 60 Hz → 24 fps).
+  const interval = 1000 / (QUALITY[host.level] || QUALITY.mid).fps
+  const now = performance.now()
+  if (!host.forceKey && now < host.nextDue) return
+  host.nextDue = Math.max(host.nextDue + interval, now - interval / 2)
+  // Same size as the encoder: hand the captured frame over without a canvas copy.
+  if (typeof VideoFrame !== 'undefined' && source instanceof VideoFrame &&
+      source.displayWidth === host.canvas.width && source.displayHeight === host.canvas.height) {
+    encodeHostCanvas(false, source)
+    return
+  }
+  drawHostFrame(source)
+  encodeHostCanvas(false)
+}
+
+function configureEncoder() {
+  host.encoder.configure(encoderConfig(host.canvas.width, host.canvas.height, host.level))
+  host.forceKey = true
+}
+
+function startEncoder() {
+  const current = host
+  if (!current || !current.info.h264 || current.encoder) return
+  current.encoder = new VideoEncoder({
+    output(chunk) {
+      if (host !== current || current.encoder === null) return
+      const bytes = new Uint8Array(chunk.byteLength)
+      chunk.copyTo(bytes)
+      queueVideo(current, bytes, chunk.type === 'key')
+    },
+    async error(error) {
+      if (host === current) {
+        await stopHost()
+        setMessage('H.264 编码失败：' + String(error && error.message ? error.message : error))
+      }
+    },
+  })
+  configureEncoder()
+  current.lastKey = -Infinity
+  current.lastEncode = -Infinity
+  current.nextDue = 0
+  // Frames arrive only when the screen changes. A processor reads them as they
+  // come (not throttled when the window is in the background); otherwise poll
+  // the <video> element at the target frame rate.
+  const track = current.stream.getVideoTracks()[0]
+  if (typeof MediaStreamTrackProcessor !== 'undefined' && track) {
+    current.processorTrack = track.clone()
+    const reader = new MediaStreamTrackProcessor({ track: current.processorTrack }).readable.getReader()
+    current.reader = reader
+    ;(async () => {
+      for (;;) {
+        let result
+        try {
+          result = await reader.read()
+        } catch {
+          return
+        }
+        if (result.done) return
+        try {
+          if (host === current && current.reader === reader) encodeHostSource(result.value)
+        } finally {
+          result.value.close()
+        }
+      }
+    })()
+  } else {
+    current.frameTimer = window.setInterval(() => encodeHostSource(current.video), 1000 / 30)
+  }
+  requestKeyframe()
+}
+
+function stopEncoder() {
+  if (!host) return
+  if (host.reader) host.reader.cancel().catch(() => {})
+  if (host.processorTrack) host.processorTrack.stop()
+  window.clearInterval(host.frameTimer)
+  if (host.encoder && host.encoder.state !== 'closed') host.encoder.close()
+  host.reader = null
+  host.processorTrack = null
+  host.frameTimer = 0
+  host.encoder = null
+  host.dropUntilKey = false
+}
+
+// Encode the current picture as an IDR right away; a static screen produces no
+// new frames, and a new viewer must not wait for the next change.
+function requestKeyframe() {
+  if (!host || !host.encoder) return
+  host.forceKey = true
+  if (host.video.readyState >= 2) {
+    drawHostFrame(host.video)
+    encodeHostCanvas(true)
+  }
+}
+
+async function applyQuality(level, max) {
+  if (!host) return
+  host.level = QUALITY[level] ? level : 'mid'
+  if (!host.info.h264) return
+  const edge = Math.max(H264_MIN_EDGE, Math.min(H264_MAX_EDGE, max > 0 ? max : H264_MAX_EDGE))
+  const size = evenSize(host.video.videoWidth, host.video.videoHeight, edge)
+  const resized = size.width !== host.canvas.width || size.height !== host.canvas.height
+  if (resized) {
+    host.canvas.width = size.width
+    host.canvas.height = size.height
+    try {
+      await window.go.main.Desktop.PadRelayHostMeta(size.width, size.height)
+    } catch (error) {
+      setMessage(String(error))
+    }
+  }
+  if (host && host.encoder) {
+    configureEncoder()
+    requestKeyframe()
+  }
+}
+
+async function onHostSignal(signal) {
+  if (!host || !signal) return
+  switch (signal.type) {
+    case 'start':
+      host.watching = true
+      setHostUI(true, host.info, true)
+      if (host.info.h264) startEncoder()
+      break
+    case 'stop':
+      host.watching = false
+      stopEncoder()
+      setHostUI(true, host.info, false)
+      break
+    case 'keyframe':
+      requestKeyframe()
+      break
+    case 'quality':
+      await applyQuality(signal.level, signal.max)
+      break
+    case 'snapshot':
+      await sendHostSnapshot()
+      break
+    case 'closed':
+      await stopHost(false)
+      setMessage(signal.error || '被控连接已断开')
+      break
   }
 }
 
 async function startHost() {
-  if (!loggedIn || hostOn) return
+  if (!loggedIn || host) return
   if (!navigator.mediaDevices || !navigator.mediaDevices.getDisplayMedia) {
     setMessage('当前窗口不支持屏幕共享，无法开启被控')
     return
   }
-  hostToggle.disabled = true
   let stream = null
+  let unsubscribe = null
   try {
-    stream = await navigator.mediaDevices.getDisplayMedia({ video: true, audio: false })
+    stream = await navigator.mediaDevices.getDisplayMedia({ video: { frameRate: 30 }, audio: false })
     const video = document.createElement('video')
     video.muted = true
     video.playsInline = true
@@ -177,52 +440,69 @@ async function startHost() {
     })
     await video.play().catch(() => {})
     if (!video.videoWidth || !video.videoHeight) throw new Error('共享画面尺寸无效')
-    const scale = Math.min(1, 1280 / Math.max(video.videoWidth, video.videoHeight))
-    const width = Math.max(2, Math.round((video.videoWidth * scale) / 2) * 2)
-    const height = Math.max(2, Math.round((video.videoHeight * scale) / 2) * 2)
-    const info = await window.go.main.Desktop.PadRelayHostStart(width, height)
+    const h264Size = evenSize(video.videoWidth, video.videoHeight, H264_MAX_EDGE)
+    const h264 = await h264Supported(h264Size.width, h264Size.height)
+    const size = h264 ? h264Size : evenSize(video.videoWidth, video.videoHeight, JPEG_MAX_EDGE)
     const canvas = document.createElement('canvas')
-    canvas.width = width
-    canvas.height = height
-    hostStream = stream
-    hostVideo = video
-    hostCanvas = canvas
-    hostContext = canvas.getContext('2d', { alpha: false })
-    if (!hostContext) throw new Error('无法创建屏幕快照画布')
+    canvas.width = size.width
+    canvas.height = size.height
+    const context = canvas.getContext('2d', { alpha: false })
+    if (!context) throw new Error('无法创建屏幕画布')
+    host = {
+      stream, video, canvas, context, info: null, level: 'mid', watching: false,
+      encoder: null, reader: null, processorTrack: null, frameTimer: 0, snapTimer: 0,
+      lastKey: -Infinity, lastEncode: -Infinity, nextDue: 0, forceKey: false, dropUntilKey: false,
+      pending: 0, frames: 0, sending: Promise.resolve(), snapBusy: false, unsubscribe: null,
+      early: [],
+    }
+    const current = host
+    // Subscribe before registering so an immediate start is not missed.
+    if (window.runtime && typeof window.runtime.EventsOn === 'function') {
+      unsubscribe = window.runtime.EventsOn(HOST_EVENT, (signal) => {
+        if (host !== current) return
+        if (!current.info) current.early.push(signal) // registration still returning
+        else onHostSignal(signal)
+      })
+      current.unsubscribe = unsubscribe
+    } else if (h264) {
+      throw new Error('客户端事件通道不可用，无法开启实时画面')
+    }
+    current.info = await window.go.main.Desktop.PadRelayHostStart(size.width, size.height, h264)
     const track = stream.getVideoTracks()[0]
     if (track) track.addEventListener('ended', () => {
-      if (hostOn) stopHost().then(() => setMessage('屏幕共享已停止，已关闭被控'))
+      if (host === current) stopHost().then(() => setMessage('屏幕共享已停止，已关闭被控'))
     })
-    setHostUI(true, info)
-    window.clearInterval(hostTimer)
-    hostTimer = window.setInterval(captureHostFrame, 450)
-    await captureHostFrame()
+    setHostUI(true, current.info, false)
+    for (const signal of current.early.splice(0)) await onHostSignal(signal)
+    // JPEG: periodic snapshots are the video. H.264: one snapshot for the device
+    // list thumbnail; the relay asks for more with `cmd snapshot`.
+    if (!h264) current.snapTimer = window.setInterval(sendHostSnapshot, JPEG_INTERVAL_MS)
+    await sendHostSnapshot()
     setMessage('')
   } catch (error) {
+    if (typeof unsubscribe === 'function') unsubscribe()
     if (stream) {
       for (const track of stream.getTracks()) track.stop()
     }
+    const registered = host && host.info
+    host = null
+    if (registered) window.go.main.Desktop.PadRelayHostStop().catch(() => {})
     setHostUI(false)
     setMessage(String(error))
-  } finally {
-    hostToggle.disabled = false
   }
 }
 
-async function stopHost() {
-  window.clearInterval(hostTimer)
-  hostTimer = 0
-  const wasOn = hostOn
+async function stopHost(notifyGo = true) {
+  if (!host) return
+  const current = host
+  stopEncoder()
+  window.clearInterval(current.snapTimer)
+  if (typeof current.unsubscribe === 'function') current.unsubscribe()
+  host = null
   setHostUI(false)
-  if (hostStream) {
-    for (const track of hostStream.getTracks()) track.stop()
-  }
-  if (hostVideo) hostVideo.srcObject = null
-  hostStream = null
-  hostVideo = null
-  hostCanvas = null
-  hostContext = null
-  if (wasOn) {
+  for (const track of current.stream.getTracks()) track.stop()
+  current.video.srcObject = null
+  if (notifyGo) {
     try {
       await window.go.main.Desktop.PadRelayHostStop()
     } catch (error) {
@@ -260,7 +540,7 @@ loginForm.addEventListener('submit', async (event) => {
 hostToggle.addEventListener('click', async () => {
   hostToggle.disabled = true
   try {
-    if (hostOn) {
+    if (host) {
       await stopHost()
     } else {
       await startHost()

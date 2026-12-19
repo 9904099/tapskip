@@ -1,5 +1,6 @@
-// Package padrelayclient implements the HTTP side of the PadRelay 1.x relay
-// protocol. It is the compatibility foundation for the TapSkip PC client.
+// Package padrelay implements the PadRelay 1.x relay protocol used by the
+// TapSkip PC client: REST login/devices/console (this file) and the device
+// channel that publishes this PC as a controllable host (host.go).
 package padrelay
 
 import (
@@ -34,7 +35,6 @@ type Client struct {
 	http     *http.Client
 	session  string
 	username string
-	password string
 }
 
 type loginResponse struct {
@@ -159,7 +159,6 @@ func (c *Client) Login(ctx context.Context, username, password string) error {
 	if c.username == "" {
 		c.username = username
 	}
-	c.password = password
 	return nil
 }
 
@@ -222,7 +221,6 @@ func (c *Client) Logout(ctx context.Context) error {
 	_, status, err := c.request(ctx, http.MethodPost, "/api/logout", nil)
 	c.session = ""
 	c.username = ""
-	c.password = ""
 	if err != nil {
 		return err
 	}

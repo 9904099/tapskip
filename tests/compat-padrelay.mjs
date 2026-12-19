@@ -106,7 +106,8 @@ try {
   assert(!test.stdout.includes('SKIP'), test.stdout)
   assert(test.stdout.includes('PASS: TestLivePadRelay'), test.stdout)
   assert(test.stdout.includes('PASS: TestLivePadRelayHost'), test.stdout)
-  console.log('PASS live PadRelay client: login, device host, snapshot, attach and touch against unmodified old server')
+  assert(test.stdout.includes('PASS: TestLivePadRelayH264Host'), test.stdout)
+  console.log('PASS live PadRelay client: login, session-auth host, JPEG snapshot, H.264 forwarding, attach and touch against unmodified PadRelay')
 } finally {
   try { await device?.close() } catch {}
   for (const proc of child) stop(proc)

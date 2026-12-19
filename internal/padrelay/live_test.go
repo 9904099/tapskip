@@ -189,3 +189,87 @@ func contains(values []string, want string) bool {
 	}
 	return false
 }
+
+// TestLivePadRelayH264Host publishes an H.264 host, attaches a legacy
+// controller, and checks that the relay asks for video (start/keyframe) and
+// forwards our access unit, with SPS/PPS before the IDR, to the controller.
+func TestLivePadRelayH264Host(t *testing.T) {
+	server := os.Getenv("TAPSKIP_PADRELAY_SERVER")
+	if server == "" {
+		t.Skip("set TAPSKIP_PADRELAY_SERVER to run against a live PadRelay server")
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	defer cancel()
+	c, err := New(server)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := c.Login(ctx, os.Getenv("TAPSKIP_PADRELAY_USER"), os.Getenv("TAPSKIP_PADRELAY_PASSWORD")); err != nil {
+		t.Fatal(err)
+	}
+	signals := make(chan HostSignal, 16)
+	host, err := c.StartHost(ctx, HostOptions{
+		ID: "pc-h264-live", Name: "PC H264", Width: 1280, Height: 720, H264: true,
+		OnSignal: func(signal HostSignal) { signals <- signal },
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer host.Stop()
+
+	u := *c.base
+	u.Scheme = map[string]string{"http": "ws", "https": "wss"}[u.Scheme]
+	u.Path = "/ws/control"
+	u.RawQuery = "s=" + url.QueryEscape(c.Session())
+	control, _, err := websocket.DefaultDialer.DialContext(ctx, u.String(), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer control.Close()
+	if err := control.WriteJSON(map[string]any{"t": "attach", "device": "pc-h264-live", "level": "mid", "max": 1280}); err != nil {
+		t.Fatal(err)
+	}
+	started := false
+	for !started {
+		select {
+		case s := <-signals:
+			started = s.Type == SignalStart || s.Type == SignalKeyframe
+		case <-ctx.Done():
+			t.Fatal("relay never asked the H.264 host to start")
+		}
+	}
+	idr := []byte{0, 0, 0, 1, 0x67, 0x42, 0xc0, 0x28, 0, 0, 0, 1, 0x68, 0xce, 0x3c, 0x80,
+		0, 0, 0, 1, 0x65, 0x88, 0x84, 0x00, 0x33}
+	if err := host.SendVideo(idr); err != nil {
+		t.Fatal(err)
+	}
+	_ = control.SetReadDeadline(time.Now().Add(5 * time.Second))
+	for {
+		kind, data, err := control.ReadMessage()
+		if err != nil {
+			t.Fatalf("waiting for forwarded video: %v", err)
+		}
+		if kind != websocket.BinaryMessage {
+			continue
+		}
+		var types []byte
+		for i := 0; i+3 < len(data); i++ {
+			if data[i] == 0 && data[i+1] == 0 && data[i+2] == 1 {
+				types = append(types, data[i+3]&31)
+			}
+		}
+		if !bytes.Contains(types, []byte{7}) || !bytes.Contains(types, []byte{8}) || !bytes.Contains(types, []byte{5}) {
+			t.Fatalf("forwarded unit lacks SPS/PPS/IDR: types=%v", types)
+		}
+		break
+	}
+	devices, err := c.Devices(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, device := range devices {
+		if device.ID == "pc-h264-live" && !contains(device.Caps, "h264") {
+			t.Fatalf("H.264 host lacks h264 capability: %+v", device.Caps)
+		}
+	}
+}

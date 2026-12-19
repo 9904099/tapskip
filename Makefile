@@ -4,11 +4,11 @@
 PADRELAY_SERVER ?= $(abspath ../padrelay/server)
 export PADRELAY_SERVER
 
-GO_PKGS  := ./internal/...
+GO_PKGS  := ./internal/... ./cmd/desktop
 DESKTOP  := out/TapSkip-Desktop-x64.exe
 WIN_TAGS := desktop,production
 
-.PHONY: all deps desktop test test-x11 test-ui compat vet check clean
+.PHONY: all deps desktop test test-x11 test-ui compat measure vet check clean
 
 all: desktop
 
@@ -35,13 +35,20 @@ test-x11:
 test-ui:
 	node tests/desktop-ui.mjs
 
-# 对未修改的 PadRelay 1.x 服务端做隔离联测（默认读取 ../padrelay/server）
+# 对未修改的 PadRelay 1.x 服务端做隔离联测（默认读取 ../padrelay/server）：
+# Go 客户端链路 + 界面编码的 H.264 在 PadRelay 网页控制台真实播放
 compat:
 	node tests/compat-padrelay.mjs
+	node tests/console-playback.mjs
+
+# 被控端编码吞吐量（1080p 动态画面，输出 fps 与码率；不计入 check）
+measure:
+	node tests/measure-host.mjs 5 high
+	node tests/measure-host.mjs 5 mid
 
 vet:
 	go vet $(GO_PKGS)
-	GOOS=windows go vet -tags $(WIN_TAGS) ./cmd/desktop $(GO_PKGS)
+	GOOS=windows go vet -tags $(WIN_TAGS) $(GO_PKGS)
 	go mod verify
 
 check: vet test test-x11 test-ui compat desktop

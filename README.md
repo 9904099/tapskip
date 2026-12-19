@@ -3,7 +3,7 @@
 **手机、平板和电脑之间的双向远程桌面。** TapSkip 2.0 以 [PadRelay 1.x](https://github.com/9904099/padrelay) 的中继服务器和 Android 客户端为基础，新增 Windows PC 客户端：一个 EXE 既能控制其他设备，也能允许被控。
 
 > [!IMPORTANT]
-> **当前状态：2.0 开发中，暂不交测。** Windows 客户端已能登录 PadRelay、列出设备、在窗口内打开控制台，并能以被控端身份上线（目前是低帧率快照，H.264 实时画面开发中）。Windows 与 Android 真机尚未验收。进度见 [todo.md](todo.md)。
+> **当前状态：2.0 开发中，暂不交测。** Windows 客户端已能登录 PadRelay、列出设备、在窗口内打开控制台，并能以被控端身份上线（H.264 实时画面，不支持时回退快照）。Windows 与 Android 真机尚未验收。进度见 [todo.md](todo.md)。
 
 ## 快速开始
 

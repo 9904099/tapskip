@@ -79,10 +79,14 @@ sequenceDiagram
   R->>Go: stop → 停止编码，释放输入
 ```
 
-- **编码**：WebCodecs `VideoEncoder`，codec `avc1.42E028`（Constrained Baseline，Level 4.0），`avc.format = "annexb"`，长边不超过 1920，码率与帧率跟随 `quality` 档位。关键帧间隔 2 秒，收到 `keyframe` 时立即补一个。
+- **编码**：WebCodecs `VideoEncoder`，codec `avc1.42E028`（Constrained Baseline，Level 4.0），`avc.format = "annexb"`（关键帧自带 SPS/PPS），长边不超过 1920（`quality.max` 可以调低，最低 360，变化时发 `meta`），码率与帧率跟随 `quality` 档位（low 1.2 Mbps / 20 fps，mid 3 Mbps / 24 fps，high 6 Mbps / 30 fps）。关键帧间隔 2 秒；收到 `start` / `keyframe` 时用当前画面立即补一个 IDR，因为静止画面不会产生新帧。
+- **取帧**：优先用 `MediaStreamTrackProcessor` 读采集帧（窗口在后台时不受定时器节流影响）；尺寸与编码尺寸一致时直接编码，不经过画布；否则先缩放到画布。按理想时间线控制节奏，使平均帧率等于目标帧率。
+- **发送**：每个访问单元转成 base64，串行调用 `PadRelayHostVideo`，保证顺序；积压超过 6 帧时丢帧，直到下一个关键帧。
 - **回退**：`VideoEncoder` 不存在或不支持该配置时，注册时不带 `h264`，回退到 JPEG 快照（约 450 ms 一张）。
 - **按需采集**：收到 `start` 才开始编码，收到 `stop` 就停止；`getDisplayMedia` 流保持打开，以便下一次立即开始。
 - **缩略图**：H.264 模式下仍响应 `cmd snapshot`，用当前画面生成一张 JPEG。
+- **后台运行**：启动时通过 `WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS` 关闭 WebView2 的后台节流，窗口最小化或被遮挡时仍能持续采集。
+- **实测**（`make measure`，8 核虚拟机、Chrome headless shell、1080p 动态画面）：high 30.2 fps，mid 24.1 fps，low 20.2 fps。
 
 ### 3.3 输入执行
 
@@ -92,7 +96,8 @@ sequenceDiagram
 
 | 项 | 规则 |
 | --- | --- |
-| 凭据 | 密码只在登录时经过 Go 进程；被控注册改用会话参数 `?s=`，不再在内存里保留密码（见待办）；窗口和 localStorage 只保存服务器地址与用户名 |
+| 凭据 | 密码只在登录时经过 Go 进程；被控注册使用会话参数 `/ws/device?s=`，内存里不保留密码；窗口和 localStorage 只保存服务器地址与用户名 |
+| 会话令牌 | PadRelay 会话是签名令牌，有效期 10 年，`/api/logout` 只清除 Cookie，令牌本身不会作废。控制台 URL 也带着它，不要外泄；令牌吊销需要服务端支持（见待办） |
 | 被控默认关闭 | 必须本机点击「允许被控」，并在系统选择器中选屏幕 |
 | 每场确认 | 有控制端连入（`start`）时，本机确认后才出画面、才执行输入（待实现） |
 | 危险按键 | `power` 永不执行；其他按键使用白名单 |
@@ -117,6 +122,6 @@ sequenceDiagram
 | Go 单元测试 | 协议解析、输入映射、Windows 键码表、host 消息处理 | `make test` |
 | X11 实测 | 在 Xvfb 中用 xev 窗口验证真实键鼠事件与释放 | `make test-x11` |
 | 界面测试 | Chromium 加载 `cmd/desktop/ui`，用假 Wails 绑定走登录 / 设备 / 控制台 / 被控流程 | `make test-ui` |
-| PadRelay 联测 | 构建并启动未修改的 PadRelay 服务端，真实走登录、被控注册、快照 / 视频、attach、touch | `make compat` |
+| PadRelay 联测 | 构建并启动未修改的 PadRelay 服务端：Go 客户端真实走登录、会话注册、快照、H.264 转发、attach、touch；界面编码的 H.264 在 PadRelay 网页控制台里真实播放（检查尺寸、持续播放、画面颜色），离开后停止发送 | `make compat` |
 | Windows 交叉编译 | `GOOS=windows` vet 与构建 | `make vet desktop` |
 | 真机验收 | Windows、Android 真机，见[验收计划](acceptance.md) | 人工 |

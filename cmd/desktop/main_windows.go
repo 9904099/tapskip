@@ -6,15 +6,13 @@ import (
 	"errors"
 	"io/fs"
 	"log"
-	"os"
-	"strings"
 	"sync"
 	"time"
-	"unicode"
 
 	"github.com/wailsapp/wails/v2"
 	"github.com/wailsapp/wails/v2/pkg/options"
 	"github.com/wailsapp/wails/v2/pkg/options/assetserver"
+	"github.com/wailsapp/wails/v2/pkg/runtime"
 	"tapskip.local/client/internal/padrelay"
 )
 
@@ -24,6 +22,7 @@ var uiFiles embed.FS
 // Desktop is bound into the Wails window. It owns the PadRelay session and the
 // optional host (being-controlled) connection; the window only sees summaries.
 type Desktop struct {
+	ctx      context.Context
 	mu       sync.Mutex
 	closed   bool
 	padrelay *padrelay.Client
@@ -43,6 +42,26 @@ type PadRelayHostView struct {
 	Name   string `json:"name"`
 	Width  int    `json:"width"`
 	Height int    `json:"height"`
+	H264   bool   `json:"h264"`
+}
+
+func (d *Desktop) startup(ctx context.Context) {
+	d.mu.Lock()
+	d.ctx = ctx
+	d.mu.Unlock()
+}
+
+// emitHost forwards relay requests to the window (see ui/launcher.js).
+func (d *Desktop) emitHost(host *padrelay.Host, signal padrelay.HostSignal) {
+	d.mu.Lock()
+	ctx := d.ctx
+	if signal.Type == padrelay.SignalClosed && d.host == host {
+		d.host = nil
+	}
+	d.mu.Unlock()
+	if ctx != nil {
+		runtime.EventsEmit(ctx, hostEvent, signal)
+	}
 }
 
 func (d *Desktop) shutdown(context.Context) {
@@ -120,30 +139,10 @@ func (d *Desktop) PadRelayConsole(deviceID string, snapshot bool) (string, error
 	return d.padrelay.ConsoleURL(deviceID)
 }
 
-func desktopHostIdentity() (string, string) {
-	name, err := os.Hostname()
-	if err != nil || strings.TrimSpace(name) == "" {
-		name = "windows-pc"
-	}
-	name = strings.TrimSpace(name)
-	var id strings.Builder
-	for _, r := range name {
-		if unicode.IsLetter(r) || unicode.IsDigit(r) || r == '-' || r == '_' || r == '.' {
-			id.WriteRune(r)
-		} else {
-			id.WriteByte('-')
-		}
-	}
-	clean := "pc-" + id.String()
-	if len(clean) > 64 {
-		clean = clean[:64]
-	}
-	return clean, name
-}
-
 // PadRelayHostStart registers this PC as a PadRelay 1.x device. The caller has
-// already selected a screen and supplies the capture dimensions.
-func (d *Desktop) PadRelayHostStart(width, height int) (PadRelayHostView, error) {
+// already selected a screen and supplies the capture dimensions; h264 is true
+// when the window can encode H.264 with WebCodecs.
+func (d *Desktop) PadRelayHostStart(width, height int, h264 bool) (PadRelayHostView, error) {
 	d.mu.Lock()
 	defer d.mu.Unlock()
 	if d.closed {
@@ -159,14 +158,57 @@ func (d *Desktop) PadRelayHostStart(width, height int) (PadRelayHostView, error)
 	id, name := desktopHostIdentity()
 	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 	defer cancel()
+	// Signals keep their relay order (start before stop) on one emitter goroutine.
+	signals := make(chan padrelay.HostSignal, 64)
 	host, err := d.padrelay.StartHost(ctx, padrelay.HostOptions{
-		ID: id, Name: name, Width: width, Height: height,
+		ID: id, Name: name, Width: width, Height: height, H264: h264,
+		OnSignal: func(signal padrelay.HostSignal) { signals <- signal },
 	})
 	if err != nil {
 		return PadRelayHostView{}, err
 	}
 	d.host = host
-	return PadRelayHostView{ID: id, Name: name, Width: width, Height: height}, nil
+	go func() {
+		for {
+			select {
+			case signal := <-signals:
+				d.emitHost(host, signal)
+			case <-host.Done():
+				for {
+					select {
+					case signal := <-signals:
+						d.emitHost(host, signal)
+					default:
+						return
+					}
+				}
+			}
+		}
+	}()
+	return PadRelayHostView{ID: id, Name: name, Width: width, Height: height, H264: h264}, nil
+}
+
+// PadRelayHostVideo publishes one H.264 Annex B access unit (base64).
+func (d *Desktop) PadRelayHostVideo(data string) error {
+	d.mu.Lock()
+	host := d.host
+	closed := d.closed
+	d.mu.Unlock()
+	if closed || host == nil {
+		return errors.New("被控未开启")
+	}
+	return host.SendVideoBase64(data)
+}
+
+// PadRelayHostMeta announces a new capture size after a quality change.
+func (d *Desktop) PadRelayHostMeta(width, height int) error {
+	d.mu.Lock()
+	host := d.host
+	d.mu.Unlock()
+	if host == nil {
+		return errors.New("被控未开启")
+	}
+	return host.SendMeta(width, height)
 }
 
 // PadRelayHostSnapshot publishes one JPEG snapshot from the selected screen.
@@ -214,12 +256,13 @@ func main() {
 	if err != nil {
 		log.Fatal(err)
 	}
+	keepCaptureAwake()
 	d := &Desktop{}
 	err = wails.Run(&options.App{
 		Title: "TapSkip", Width: 1180, Height: 800, MinWidth: 940, MinHeight: 620,
 		BackgroundColour: options.NewRGB(245, 248, 250),
 		AssetServer:      &assetserver.Options{Assets: ui},
-		Bind:             []interface{}{d}, OnShutdown: d.shutdown,
+		Bind:             []interface{}{d}, OnStartup: d.startup, OnShutdown: d.shutdown,
 	})
 	if err != nil {
 		d.shutdown(context.Background())

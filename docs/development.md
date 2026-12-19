@@ -20,12 +20,14 @@ tapskip/
 ├── go.mod / go.sum            Go 模块 tapskip.local/client
 ├── cmd/desktop/               Windows 客户端（Wails）
 │   ├── main_windows.go        应用入口与窗口绑定（Desktop）
+│   ├── identity.go            设备标识、WebView2 启动参数（跨平台，可测试）
 │   └── ui/                    嵌入的界面：index.html / launcher.css / launcher.js
 ├── internal/
 │   ├── padrelay/              PadRelay 1.x 客户端：client.go（REST）、host.go（设备通道）
 │   └── native/                系统输入：Windows SendInput、Linux xdotool（测试用）
 ├── tests/                     Node 端到端测试（playwright-core）
 │   ├── desktop-ui.mjs         界面测试（假 Wails 绑定）
+│   ├── measure-host.mjs       被控端编码吞吐量测量
 │   └── compat-padrelay.mjs    对未修改的 PadRelay 服务端联测
 ├── scripts/setup-dev.sh       一键配置开发环境
 └── docs/
@@ -74,7 +76,8 @@ sudo bash scripts/setup-dev.sh        # SKIP_ANDROID=1 可跳过 Android SDK
 | `make test` | Go 单测（`-race`） |
 | `make test-x11` | Xvfb 中的真实 X11 输入测试 |
 | `make test-ui` | 界面测试 |
-| `make compat` | PadRelay 联测；`PADRELAY_SERVER=/path/to/padrelay/server` 可以覆盖默认路径 |
+| `make compat` | PadRelay 联测（Go 客户端 + 控制台真实播放）；`PADRELAY_SERVER=/path/to/padrelay/server` 可以覆盖默认路径 |
+| `make measure` | 被控端编码吞吐量（1080p 动态画面，输出 fps 与码率） |
 | `make desktop` | 生成 `out/TapSkip-Desktop-x64.exe` |
 | `make clean` | 删除 `build/`、`out/` |
 

@@ -42,6 +42,7 @@ func TestHostRegistersPublishesSnapshotsAndMapsInput(t *testing.T) {
 		}
 		var message map[string]any
 		if json.Unmarshal(data, &message) == nil {
+			message["session"] = r.URL.Query().Get("s")
 			registered <- message
 		}
 		_ = conn.WriteJSON(map[string]string{"t": "registered"})
@@ -62,7 +63,7 @@ func TestHostRegistersPublishesSnapshotsAndMapsInput(t *testing.T) {
 	base, _ := url.Parse(server.URL)
 	client := &Client{
 		base: base, http: server.Client(),
-		session: "test-session", username: "alice", password: "testing-only",
+		session: "test-session", username: "alice",
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
@@ -73,7 +74,10 @@ func TestHostRegistersPublishesSnapshotsAndMapsInput(t *testing.T) {
 	defer host.Stop()
 
 	register := <-registered
-	if register["t"] != "register" || register["username"] != "alice" || register["password"] != "testing-only" ||
+	if _, leaked := register["password"]; leaked || register["username"] != nil {
+		t.Fatalf("register must authenticate with the session only: %+v", register)
+	}
+	if register["t"] != "register" || register["session"] != "test-session" ||
 		register["id"] != "pc-test" || register["name"] != "测试电脑" || register["width"] != float64(1280) ||
 		register["height"] != float64(720) {
 		t.Fatalf("unexpected register: %+v", register)
@@ -131,5 +135,201 @@ func nextEvent(t *testing.T, events <-chan native.Event, deadline <-chan time.Ti
 	case <-deadline:
 		t.Fatal("timed out waiting for native input event")
 		return native.Event{}
+	}
+}
+
+// h264Relay is a minimal /ws/device endpoint that records text and binary
+// frames and lets the test push relay messages to the host.
+type h264Relay struct {
+	server   *httptest.Server
+	register chan map[string]any
+	text     chan map[string]any
+	binary   chan []byte
+	conn     chan *websocket.Conn
+}
+
+func newH264Relay(t *testing.T) *h264Relay {
+	t.Helper()
+	relay := &h264Relay{
+		register: make(chan map[string]any, 1), text: make(chan map[string]any, 16),
+		binary: make(chan []byte, 16), conn: make(chan *websocket.Conn, 1),
+	}
+	upgrader := websocket.Upgrader{CheckOrigin: func(*http.Request) bool { return true }}
+	relay.server = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		conn, err := upgrader.Upgrade(w, r, nil)
+		if err != nil {
+			return
+		}
+		_, data, err := conn.ReadMessage()
+		if err != nil {
+			return
+		}
+		var message map[string]any
+		_ = json.Unmarshal(data, &message)
+		relay.register <- message
+		_ = conn.WriteJSON(map[string]string{"t": "registered"})
+		relay.conn <- conn
+		for {
+			kind, data, err := conn.ReadMessage()
+			if err != nil {
+				return
+			}
+			if kind == websocket.BinaryMessage {
+				relay.binary <- data
+				continue
+			}
+			var incoming map[string]any
+			if json.Unmarshal(data, &incoming) == nil {
+				relay.text <- incoming
+			}
+		}
+	}))
+	t.Cleanup(relay.server.Close)
+	return relay
+}
+
+func (r *h264Relay) client() *Client {
+	base, _ := url.Parse(r.server.URL)
+	return &Client{base: base, http: r.server.Client(), session: "s", username: "alice"}
+}
+
+func nextSignal(t *testing.T, signals <-chan HostSignal) HostSignal {
+	t.Helper()
+	select {
+	case signal := <-signals:
+		return signal
+	case <-time.After(3 * time.Second):
+		t.Fatal("timed out waiting for host signal")
+		return HostSignal{}
+	}
+}
+
+func TestHostH264CapabilitiesVideoAndSignals(t *testing.T) {
+	oldHook := native.Hook
+	native.Hook = func(native.Event) error { return nil }
+	t.Cleanup(func() { native.Hook = oldHook })
+
+	relay := newH264Relay(t)
+	signals := make(chan HostSignal, 16)
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	host, err := relay.client().StartHost(ctx, HostOptions{
+		ID: "pc-h264", Name: "PC", Width: 1920, Height: 1080, H264: true,
+		OnSignal: func(signal HostSignal) { signals <- signal },
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer host.Stop()
+
+	register := <-relay.register
+	caps, _ := register["caps"].([]any)
+	want := map[string]bool{"h264": false, "h264-au": false, "touch": false, "snapshot": false}
+	for _, c := range caps {
+		if s, ok := c.(string); ok {
+			if _, known := want[s]; known {
+				want[s] = true
+			}
+		}
+	}
+	for c, seen := range want {
+		if !seen {
+			t.Fatalf("missing capability %q in %v", c, caps)
+		}
+	}
+
+	conn := <-relay.conn
+	_ = conn.WriteJSON(map[string]any{"t": "start"})
+	if s := nextSignal(t, signals); s.Type != SignalStart || !s.Watching {
+		t.Fatalf("unexpected start signal: %+v", s)
+	}
+	if s := nextSignal(t, signals); s.Type != SignalKeyframe {
+		t.Fatalf("start must request a keyframe: %+v", s)
+	}
+	if !host.Watching() {
+		t.Fatal("host should be watching after start")
+	}
+
+	idr := []byte{0, 0, 0, 1, 0x67, 1, 2, 0, 0, 0, 1, 0x68, 3, 0, 0, 0, 1, 0x65, 9, 9}
+	if err := host.SendVideoBase64(base64.StdEncoding.EncodeToString(idr)); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case got := <-relay.binary:
+		if string(got) != string(idr) {
+			t.Fatalf("binary frame mismatch: %v", got)
+		}
+	case <-time.After(3 * time.Second):
+		t.Fatal("video frame not delivered")
+	}
+	if err := host.SendVideo([]byte{1, 2, 3}); err == nil {
+		t.Fatal("non Annex B data must be rejected")
+	}
+	if err := host.SendMeta(1280, 720); err != nil {
+		t.Fatal(err)
+	}
+	if m := <-relay.text; m["t"] != "meta" || m["width"] != float64(1280) {
+		t.Fatalf("unexpected meta: %+v", m)
+	}
+
+	_ = conn.WriteJSON(map[string]any{"t": "keyframe"})
+	if s := nextSignal(t, signals); s.Type != SignalKeyframe {
+		t.Fatalf("unexpected keyframe signal: %+v", s)
+	}
+	_ = conn.WriteJSON(map[string]any{"t": "quality", "level": "high", "max": 1080})
+	if s := nextSignal(t, signals); s.Type != SignalQuality || s.Level != "high" || s.Max != 1080 {
+		t.Fatalf("unexpected quality signal: %+v", s)
+	}
+	_ = conn.WriteJSON(map[string]any{"t": "quality", "level": "bogus"})
+	if s := nextSignal(t, signals); s.Level != "mid" {
+		t.Fatalf("unknown level must fall back to mid: %+v", s)
+	}
+	_ = conn.WriteJSON(map[string]any{"t": "cmd", "c": "snapshot"})
+	if s := nextSignal(t, signals); s.Type != SignalSnapshot {
+		t.Fatalf("unexpected snapshot signal: %+v", s)
+	}
+	_ = conn.WriteJSON(map[string]any{"t": "stop"})
+	if s := nextSignal(t, signals); s.Type != SignalStop || s.Watching {
+		t.Fatalf("unexpected stop signal: %+v", s)
+	}
+
+	// The relay going away is reported once; a local Stop is not.
+	_ = conn.Close()
+	if s := nextSignal(t, signals); s.Type != SignalClosed || s.Error == "" {
+		t.Fatalf("unexpected closed signal: %+v", s)
+	}
+	select {
+	case <-host.Done():
+	case <-time.After(time.Second):
+		t.Fatal("host not done after relay close")
+	}
+}
+
+func TestHostWithoutH264RejectsVideoAndStopIsSilent(t *testing.T) {
+	relay := newH264Relay(t)
+	signals := make(chan HostSignal, 4)
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	host, err := relay.client().StartHost(ctx, HostOptions{
+		ID: "pc-jpeg", Width: 640, Height: 360,
+		OnSignal: func(signal HostSignal) { signals <- signal },
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	register := <-relay.register
+	for _, c := range register["caps"].([]any) {
+		if c == "h264" || c == "h264-au" {
+			t.Fatalf("JPEG host must not announce %v", c)
+		}
+	}
+	if err := host.SendVideo([]byte{0, 0, 0, 1, 0x65}); err == nil {
+		t.Fatal("JPEG host must reject video")
+	}
+	_ = host.Stop()
+	select {
+	case s := <-signals:
+		t.Fatalf("local stop must not signal: %+v", s)
+	case <-time.After(200 * time.Millisecond):
 	}
 }
