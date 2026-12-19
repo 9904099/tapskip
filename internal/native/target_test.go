@@ -6,15 +6,18 @@ import (
 )
 
 type fakeWindow struct {
-	rect                Rect
-	visible, front      bool
-	focusWorks, focused bool
+	rect                             Rect
+	visible, front                   bool
+	focusWorks, restoreWorks, focused bool
 }
 
 func (w *fakeWindow) Rect() (Rect, bool) { return w.rect, w.visible }
 func (w *fakeWindow) Foreground() bool   { return w.front }
 func (w *fakeWindow) Focus() bool {
 	w.focused = true
+	if w.restoreWorks {
+		w.visible = true
+	}
 	if w.focusWorks {
 		w.front = true
 	}
@@ -73,7 +76,8 @@ func TestWindowModeGuardsInput(t *testing.T) {
 		t.Fatalf("key release must pass: %v", err)
 	}
 
-	// Minimized: pointer and wheel paused, release still passes.
+	// Minimized: move and wheel stay paused, release still passes, while an
+	// explicit press restores and focuses the window when allowed.
 	w.visible = false
 	if err := Apply(map[string]any{"action": "pointer", "phase": "move", "x": 0.1, "y": 0.1}); !errors.Is(err, ErrTargetUnavailable) {
 		t.Fatalf("pointer to minimized window: %v", err)
@@ -81,8 +85,25 @@ func TestWindowModeGuardsInput(t *testing.T) {
 	if err := Apply(map[string]any{"action": "wheel", "deltaY": 10.0}); !errors.Is(err, ErrTargetUnavailable) {
 		t.Fatalf("wheel to minimized window: %v", err)
 	}
+	if err := Apply(map[string]any{"action": "pointer", "phase": "down", "x": 0.1, "y": 0.1}); !errors.Is(err, ErrTargetUnavailable) {
+		t.Fatalf("press to closed/unrestorable window: %v", err)
+	}
 	if err := Apply(map[string]any{"action": "pointer", "phase": "up", "x": 0.1, "y": 0.1}); err != nil {
 		t.Fatalf("pointer release must pass: %v", err)
+	}
+	w.restoreWorks, w.focusWorks = true, true
+	if err := Apply(map[string]any{"action": "pointer", "phase": "down", "x": 0.25, "y": 0.25}); err != nil || !w.visible || !w.front {
+		t.Fatalf("press must restore minimized window: err=%v visible=%v front=%v", err, w.visible, w.front)
+	}
+
+	// Partially offscreen window: visible area maps 1:1 to window pixels while
+	// clicks on the offscreen half clamp to the visible desktop edge.
+	w.rect = Rect{Left: 1520, Top: 100, Width: 800, Height: 600}
+	if x, y := MapPointer(0.25, 0.5, full); x != 1520+200 || y != 100+300 {
+		t.Fatalf("partially offscreen visible point: %d,%d", x, y)
+	}
+	if x, _ := MapPointer(0.95, 0.5, full); x != 1919 {
+		t.Fatalf("partially offscreen clamp: %d", x)
 	}
 
 	// Screen mode again: everything passes.

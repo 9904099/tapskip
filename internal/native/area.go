@@ -72,17 +72,28 @@ func PointerArea() (Rect, bool) {
 // mode), else the pointer area, else full (also when the area lies outside it). The result is clamped to
 // the chosen rectangle.
 func MapPointer(nx, ny float64, full Rect) (int, int) {
-	target := full
 	if r, ok, windowMode := targetArea(); windowMode {
-		// Single-window mode: follow the window as it moves; never leave it.
-		if ok {
-			if full.empty() {
-				target = r
-			} else if clipped := r.intersect(full); !clipped.empty() {
-				target = clipped
-			}
+		// Single-window mode: map 1:1 to the captured window frame, then
+		// clamp to the visible desktop intersection so clicks never escape.
+		if !ok || r.empty() {
+			return 0, 0
 		}
-	} else if area, ok := PointerArea(); ok {
+		x := r.Left + int(nx*float64(r.Width-1)+0.5)
+		y := r.Top + int(ny*float64(r.Height-1)+0.5)
+		bounds := r
+		if !full.empty() {
+			clipped := r.intersect(full)
+			if clipped.empty() {
+				return 0, 0
+			}
+			bounds = clipped
+		}
+		x = min(max(x, bounds.Left), bounds.Left+bounds.Width-1)
+		y = min(max(y, bounds.Top), bounds.Top+bounds.Height-1)
+		return x, y
+	}
+	target := full
+	if area, ok := PointerArea(); ok {
 		if full.empty() {
 			target = area
 		} else if clipped := area.intersect(full); !clipped.empty() {

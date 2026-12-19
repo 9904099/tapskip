@@ -63,11 +63,40 @@ try {
   assert(login.session, 'login session')
 
   // Serve the UI over loopback HTTP so the page and the relay are both
-  // loopback origins (no file:// special cases).
+  // loopback origins (no file:// special cases), plus /__tapskip/window-frame
+  // for native single-application BGRA->H.264->JMuxer end-to-end verification.
   const uiDir = root + 'cmd/desktop/ui/'
   const types = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript', '.css': 'text/css' }
+  let winTick = 0
   uiServer = createHttpServer(async (req, res) => {
-    const name = new URL(req.url, 'http://x').pathname.replace(/^\/+/, '') || 'index.html'
+    const u = new URL(req.url, 'http://x')
+    if (u.pathname === '/__tapskip/window-frame') {
+      const w = 960
+      const h = 540
+      const bgra = Buffer.alloc(w * h * 4)
+      const bar = ((++winTick) * 16) % (w - 80)
+      for (let y = 0; y < h; y++) {
+        for (let x = 0; x < w; x++) {
+          const i = (y * w + x) * 4
+          const hi = x >= bar && x < bar + 60 && y >= 180 && y < 360
+          bgra[i] = hi ? 255 : 220     // B (bright blue background)
+          bgra[i + 1] = hi ? 255 : 90  // G
+          bgra[i + 2] = hi ? 255 : 25  // R
+          bgra[i + 3] = 255            // A
+        }
+      }
+      res.writeHead(200, {
+        'Content-Type': 'application/octet-stream',
+        'Cache-Control': 'no-store',
+        'X-Frame-Width': String(w),
+        'X-Frame-Height': String(h),
+        'X-Raw-Width': String(w),
+        'X-Raw-Height': String(h),
+      })
+      res.end(bgra)
+      return
+    }
+    const name = u.pathname.replace(/^\/+/, '') || 'index.html'
     if (!/^[a-z.-]+$/.test(name)) return res.writeHead(404).end()
     try {
       const body = await readFile(uiDir + name)
@@ -101,7 +130,13 @@ try {
       PadRelayConsole: async () => 'about:blank',
       PadRelayLogout: ok,
       PadRelayHostAllow: async () => {},
-      PadRelayHostStart: ({ width, height, h264, confirm }) => new Promise((resolve, reject) => {
+      HostWindows: async () => [
+        { handle: 9001, title: '测试应用', process: 'demo.exe', rect: { left: 10, top: 10, width: 960, height: 540 } },
+      ],
+      PrepareHostWindow: async (handle) => ({
+        handle, title: '测试应用', process: 'demo.exe', rect: { left: 10, top: 10, width: 960, height: 540 },
+      }),
+      PadRelayHostStart: ({ width, height, h264, confirm, window: win }) => new Promise((resolve, reject) => {
         ws = new WebSocket(`${wsBase}/ws/device?s=${encodeURIComponent(session)}`)
         ws.binaryType = 'arraybuffer'
         ws.onopen = () => ws.send(JSON.stringify({
@@ -111,7 +146,7 @@ try {
         ws.onerror = () => reject(new Error('device ws error'))
         ws.onmessage = (event) => {
           const m = JSON.parse(event.data)
-          if (m.t === 'registered') resolve({ id: 'pc-playback', name: 'Playback PC', width, height, h264, confirm, monitor: 'test', monitorExact: true })
+          if (m.t === 'registered') resolve({ id: 'pc-playback', name: 'Playback PC', width, height, h264, confirm, monitor: win ? '应用 「测试应用」' : 'test', monitorExact: true, windowMode: !!win })
           else if (m.t === 'error') reject(new Error(m.msg))
           else if (m.t === 'start') { emit({ type: 'start', watching: true, allowed: !confirm }); emit({ type: 'keyframe', watching: true }) }
           else if (m.t === 'stop') emit({ type: 'stop', watching: false })
@@ -199,8 +234,41 @@ try {
   const sentAtStop = await host.evaluate(() => window.__sent)
   await sleep(800)
   assert.equal(await host.evaluate(() => window.__sent), sentAtStop, 'host must stop sending after the last viewer leaves')
+
+  // ---- single-application native BGRA mode → H.264 → PadRelay → JMuxer playback
+  await host.click('#host-toggle') // stop whole-screen host
+  await host.waitForFunction(() => document.querySelector('#host-toggle').textContent === '允许被控')
+  await host.click('#share-window')
+  await host.waitForFunction(() => document.querySelectorAll('#app-list li').length === 1)
+  await host.uncheck('#host-confirm')
+  await host.click('#host-toggle')
+  await host.waitForFunction(() => document.querySelector('#host-toggle').textContent === '停止被控')
+
+  const appViewer = await browser.newPage()
+  appViewer.on('pageerror', (e) => errors.push('console-app: ' + e.message))
+  await appViewer.goto(`${base}/console?s=${encodeURIComponent(login.session)}&device=pc-playback`)
+  await appViewer.waitForFunction(() => {
+    const v = document.getElementById('player')
+    return v && v.videoWidth === 960 && v.videoHeight === 540 && v.currentTime > 0.4
+  }, null, { timeout: 15000 })
+  await sleep(1000)
+  const appPlayed = await appViewer.evaluate(() => {
+    const v = document.getElementById('player')
+    const c = document.createElement('canvas')
+    c.width = 32
+    c.height = 18
+    const g = c.getContext('2d')
+    g.drawImage(v, 0, 0, 32, 18)
+    const [r, gr, b] = g.getImageData(2, 2, 1, 1).data
+    return { width: v.videoWidth, height: v.videoHeight, time: v.currentTime, r, g: gr, b }
+  })
+  assert.equal(appPlayed.width, 960)
+  assert.equal(appPlayed.height, 540)
+  assert(appPlayed.b > 150 && appPlayed.r < 90, `BGRA->H.264->JMuxer color must be blue (no B/R swap): ${JSON.stringify(appPlayed)}`)
+  await appViewer.close()
+
   assert.deepEqual(errors, [], `${errors.join('\n')}\n${relayLog.slice(-800)}`)
-  console.log(`PASS console playback: placeholder until local approval, then UI H.264 → unmodified PadRelay → PadRelay console (${played.width}x${played.height}, playing, red), stop on detach`)
+  console.log(`PASS console playback: whole-screen (${played.width}x${played.height}, red) + single-app BGRA (${appPlayed.width}x${appPlayed.height}, blue) → PadRelay → JMuxer`)
 } finally {
   await browser?.close()
   uiServer?.close()

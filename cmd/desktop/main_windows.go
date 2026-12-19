@@ -6,6 +6,8 @@ import (
 	"errors"
 	"io/fs"
 	"log"
+	"net/http"
+	"strconv"
 	"sync"
 	"time"
 
@@ -26,11 +28,12 @@ var version = "2.0.0-dev"
 // Desktop is bound into the Wails window. It owns the PadRelay session and the
 // optional host (being-controlled) connection; the window only sees summaries.
 type Desktop struct {
-	ctx      context.Context
-	mu       sync.Mutex
-	closed   bool
-	padrelay *padrelay.Client
-	host     *padrelay.Host
+	ctx          context.Context
+	mu           sync.Mutex
+	closed       bool
+	padrelay     *padrelay.Client
+	host         *padrelay.Host
+	windowHandle uint64
 }
 
 // PadRelayView is the non-secret state exposed to the PC client window.
@@ -89,6 +92,7 @@ func (d *Desktop) emitHost(host *padrelay.Host, signal padrelay.HostSignal) {
 	ctx := d.ctx
 	if signal.Type == padrelay.SignalClosed && d.host == host {
 		d.host = nil
+		d.clearHostTargetLocked()
 	}
 	d.mu.Unlock()
 	if ctx == nil {
@@ -112,9 +116,15 @@ func (d *Desktop) shutdown(context.Context) {
 	d.stopHostLocked()
 }
 
-func (d *Desktop) stopHostLocked() {
+func (d *Desktop) clearHostTargetLocked() {
+	d.windowHandle = 0
 	native.SetPointerArea(native.Rect{})
 	native.SetWindowTarget(nil)
+	native.ReleaseWindowCapture()
+}
+
+func (d *Desktop) stopHostLocked() {
+	d.clearHostTargetLocked()
 	if d.host != nil {
 		if err := d.host.Stop(); err != nil {
 			log.Print(err)
@@ -205,10 +215,11 @@ func (d *Desktop) PadRelayHostStart(req HostStartRequest) (PadRelayHostView, err
 		if err != nil {
 			return PadRelayHostView{}, err
 		}
+		d.windowHandle = req.Window
 		native.SetPointerArea(native.Rect{})
 		native.SetWindowTarget(target)
 		view.WindowMode, view.MonitorExact = true, true
-		view.Monitor = "窗口 " + windowLabel(req.Window)
+		view.Monitor = "应用 " + windowLabel(req.Window)
 	} else {
 		view.Monitor, view.MonitorExact = selectMonitor(req.CaptureWidth, req.CaptureHeight)
 	}
@@ -223,8 +234,7 @@ func (d *Desktop) PadRelayHostStart(req HostStartRequest) (PadRelayHostView, err
 		OnSignal:  func(signal padrelay.HostSignal) { signals <- signal },
 	})
 	if err != nil {
-		native.SetPointerArea(native.Rect{})
-		native.SetWindowTarget(nil)
+		d.clearHostTargetLocked()
 		return PadRelayHostView{}, err
 	}
 	d.host = host
@@ -280,12 +290,72 @@ func windowLabel(handle uint64) string {
 			return "「" + w.Title + "」"
 		}
 	}
+	if info, err := native.PrepareWindow(handle); err == nil && info.Title != "" {
+		if info.Process != "" {
+			return "「" + info.Title + "」（" + info.Process + "）"
+		}
+		return "「" + info.Title + "」"
+	}
 	return "（已选择）"
 }
 
 // HostWindows lists application windows that can be shared.
 func (d *Desktop) HostWindows() ([]native.WindowInfo, error) {
 	return native.ListWindows()
+}
+
+// PrepareHostWindow validates and restores (if minimized) a directly chosen
+// application window before starting single-application hosting.
+func (d *Desktop) PrepareHostWindow(handle uint64) (native.WindowInfo, error) {
+	if handle == 0 {
+		return native.WindowInfo{}, errors.New("请先选择要被控的应用窗口")
+	}
+	return native.PrepareWindow(handle)
+}
+
+// serveInternal delivers raw BGRA window frames directly in-process to WebView2
+// without Base64 JSON serialization overhead.
+func (d *Desktop) serveInternal(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodGet || r.URL.Path != "/__tapskip/window-frame" {
+		w.WriteHeader(http.StatusNotFound)
+		return
+	}
+	d.mu.Lock()
+	handle := d.windowHandle
+	closed := d.closed
+	hasHost := d.host != nil
+	d.mu.Unlock()
+	if closed || !hasHost || handle == 0 {
+		w.WriteHeader(http.StatusGone)
+		return
+	}
+	maxEdge := 1920
+	if raw := r.URL.Query().Get("max"); raw != "" {
+		if parsed, err := strconv.Atoi(raw); err == nil && parsed > 0 {
+			maxEdge = parsed
+		}
+	}
+	bgra, outW, outH, rawW, rawH, err := native.CaptureWindowBGRA(handle, maxEdge)
+	if err != nil {
+		switch {
+		case errors.Is(err, native.ErrWindowClosed):
+			w.WriteHeader(http.StatusGone)
+		case errors.Is(err, native.ErrTargetUnavailable):
+			w.WriteHeader(http.StatusNoContent)
+		default:
+			http.Error(w, err.Error(), http.StatusInternalServerError)
+		}
+		return
+	}
+	h := w.Header()
+	h.Set("Content-Type", "application/octet-stream")
+	h.Set("Cache-Control", "no-store")
+	h.Set("X-Frame-Width", strconv.Itoa(outW))
+	h.Set("X-Frame-Height", strconv.Itoa(outH))
+	h.Set("X-Raw-Width", strconv.Itoa(rawW))
+	h.Set("X-Raw-Height", strconv.Itoa(rawH))
+	w.WriteHeader(http.StatusOK)
+	_, _ = w.Write(bgra)
 }
 
 // MatchSharedWindow identifies the window picked in the system share dialog
@@ -350,6 +420,7 @@ func (d *Desktop) PadRelayHostStop() error {
 	d.mu.Lock()
 	host := d.host
 	d.host = nil
+	d.clearHostTargetLocked()
 	d.mu.Unlock()
 	if host == nil {
 		return nil
@@ -383,7 +454,7 @@ func main() {
 	err = wails.Run(&options.App{
 		Title: "TapSkip", Width: 1180, Height: 800, MinWidth: 940, MinHeight: 620,
 		BackgroundColour: options.NewRGB(245, 248, 250),
-		AssetServer:      &assetserver.Options{Assets: ui},
+		AssetServer:      &assetserver.Options{Assets: ui, Handler: http.HandlerFunc(d.serveInternal)},
 		Bind:             []interface{}{d}, OnStartup: d.startup, OnShutdown: d.shutdown,
 	})
 	if err != nil {

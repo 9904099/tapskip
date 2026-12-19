@@ -27,6 +27,10 @@
 
 ## 已完成
 
+- [x] **2026-12-19 PC 被控原生「单个应用」直选与 Win32 窗口帧捕获（v2.0.0-beta.3）**：
+  - 修复 Windows WebView2 下 `getDisplayMedia` 导致只能控制整个屏幕、无法稳定选择单个应用的问题：切换「单个应用」时在客户端内直接枚举并选择运行中的应用窗口（`EnumWindows` 任务栏规则过滤桌面壳层，支持枚举并自动恢复最小化应用），点击「允许被控」即启动被控，不再弹出浏览器屏幕选择器。
+  - 新增 `internal/native/capture*.go` 与进程内二进制帧端点 `/__tapskip/window-frame`：`PrintWindow(PW_RENDERFULLCONTENT)` + `DWMWA_EXTENDED_FRAME_BOUNDS` 阴影裁剪 + GDI `HALFTONE` 偶数尺寸缩放 + `BGRA` 不透明 Alpha 修正（必要时自动回退桌面 `BitBlt`），零拷贝构造 WebCodecs `VideoFrame(BGRA)` 实时编码 H.264（无 WebCodecs 时回退 JPEG），动态跟随窗口缩放（`PadRelayHostMeta`）、最小化提示与点击唤醒、窗口关闭自动停播。
+  - 验证：`make check`（含 `capture_test`、`target_test`、`desktop-ui.mjs`、`compat`）与 `scripts/release.sh` 三端打包全部通过。
 - [x] **2026-12-19 全端界面焕新 + PC 单窗口被控 + 多指手势 / 放大缩小 / 鼠标操作盘 / 虚拟键盘**：
   - 建立三端统一界面规范 [docs/design.md](docs/design.md)，完成 Windows 客户端、PadRelay 网页（首页与控制台）、Android 客户端（`Ui.java` + DayNight 主题）视觉与交互升级；并将 `padrelay/{server,android}` 纳入本仓库统一构建测试。
   - PC 被控新增**单个窗口**模式（`internal/native/target*.go`、`match_window.go`）：DWM 窗口坐标实时跟踪、前台进程校验与激活、拦截 `Win` / `Alt+Tab` / `Alt+Esc` / `Ctrl+Esc` 等切出窗口按键。

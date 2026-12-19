@@ -1,14 +1,93 @@
 import { strict as assert } from 'node:assert'
+import { readFile } from 'node:fs/promises'
 import { createServer } from 'node:http'
+import { dirname, extname, join } from 'node:path'
+import { fileURLToPath } from 'node:url'
 import { chromium } from 'playwright-core'
 
-// Desktop UI (cmd/desktop/ui) with fake Wails bindings. The fake console
-// endpoint proves that the old PadRelay console is opened inside the PC window.
+const uiDir = join(dirname(fileURLToPath(import.meta.url)), '..', 'cmd', 'desktop', 'ui')
+const MIME = {
+  '.html': 'text/html; charset=utf-8',
+  '.css': 'text/css; charset=utf-8',
+  '.js': 'text/javascript; charset=utf-8',
+}
+
+// Synthetic Win32 BGRA window capture state served at /__tapskip/window-frame,
+// matching Wails AssetServer.Options.Handler in cmd/desktop/main_windows.go.
+const winFrameState = {
+  status: 200,
+  rawWidth: 1000,
+  rawHeight: 640,
+  tick: 0,
+  requests: [],
+}
+
+function makeSyntheticBGRA(outW, outH, tick) {
+  const buf = Buffer.alloc(outW * outH * 4)
+  const barX = (tick * 24) % Math.max(2, outW - 40)
+  for (let y = 0; y < outH; y++) {
+    for (let x = 0; x < outW; x++) {
+      const i = (y * outW + x) * 4
+      const inBar = x >= barX && x < barX + 40 && y >= 40 && y < outH - 40
+      buf[i] = inBar ? 245 : 64     // B
+      buf[i + 1] = inBar ? 220 : 96 // G
+      buf[i + 2] = inBar ? 80 : 28  // R
+      buf[i + 3] = 255              // A (forced 0xFF by ForceOpaqueBGRAAndCheckNonBlank)
+    }
+  }
+  return buf
+}
+
+// Desktop UI (cmd/desktop/ui) with fake Wails bindings. Serving over HTTP also
+// enforces index.html's CSP (including connect-src 'self' for window frames).
 const consoleRequests = []
-const consoleServer = createServer((req, res) => {
-  consoleRequests.push(req.url)
-  res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' })
-  res.end('<!doctype html><title>console</title><body>console fixture</body>')
+const consoleServer = createServer(async (req, res) => {
+  const parsed = new URL(req.url, 'http://127.0.0.1')
+  if (parsed.pathname === '/console') {
+    consoleRequests.push(req.url)
+    res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' })
+    res.end('<!doctype html><title>console</title><body>console fixture</body>')
+    return
+  }
+  if (parsed.pathname === '/__tapskip/window-frame') {
+    const maxEdge = Number(parsed.searchParams.get('max')) || 1920
+    winFrameState.requests.push(maxEdge)
+    if (winFrameState.status === 410 || winFrameState.status === 204) {
+      res.writeHead(winFrameState.status)
+      res.end()
+      return
+    }
+    const rawW = winFrameState.rawWidth
+    const rawH = winFrameState.rawHeight
+    const scale = Math.min(1, maxEdge / Math.max(rawW, rawH))
+    const outW = Math.max(2, Math.floor(rawW * scale + 1e-9) & ~1)
+    const outH = Math.max(2, Math.floor(rawH * scale + 1e-9) & ~1)
+    const bgra = makeSyntheticBGRA(outW, outH, ++winFrameState.tick)
+    res.writeHead(200, {
+      'Content-Type': 'application/octet-stream',
+      'Cache-Control': 'no-store',
+      'X-Frame-Width': String(outW),
+      'X-Frame-Height': String(outH),
+      'X-Raw-Width': String(rawW),
+      'X-Raw-Height': String(rawH),
+    })
+    res.end(bgra)
+    return
+  }
+  const rel = parsed.pathname === '/' ? 'index.html' : parsed.pathname.replace(/^\/+/, '')
+  if (rel.includes('..')) {
+    res.writeHead(400)
+    res.end()
+    return
+  }
+  try {
+    const body = await readFile(join(uiDir, rel))
+    res.writeHead(200, { 'Content-Type': MIME[extname(rel)] || 'application/octet-stream' })
+    res.end(body)
+  } catch {
+    res.writeHead(404)
+    res.end('not found')
+  }
 })
 await new Promise((resolve, reject) => {
   consoleServer.once('error', reject)
@@ -41,6 +120,10 @@ try {
     ]
     const view = () => ({ username: 'alice', server: 'https://relay.example.test', localId: 'pc-self', devices: window.__devices })
     window.__startFailure = ''
+    window.__windows = [
+      { handle: 4097, title: '文档 - Word', process: 'WINWORD.EXE', rect: { left: 0, top: 0, width: 1280, height: 720 } },
+      { handle: 8194, title: '记事本', process: 'notepad.exe', rect: { left: 40, top: 40, width: 1000, height: 640 }, minimized: true },
+    ]
     window.go = {
       main: {
         Desktop: {
@@ -56,13 +139,23 @@ try {
             window.__calls.push(['console', device, snapshot])
             return `http://127.0.0.1:${port}/console?device=${encodeURIComponent(device)}${snapshot ? '&mode=snap' : ''}`
           },
+          HostWindows: async () => {
+            window.__calls.push(['host-windows'])
+            return window.__windows
+          },
+          PrepareHostWindow: async (handle) => {
+            window.__calls.push(['prepare-window', handle])
+            const found = window.__windows.find((w) => w.handle === handle)
+            if (!found) throw new Error('共享的窗口已关闭')
+            return { ...found, minimized: false }
+          },
           PadRelayHostStart: async (req) => {
             window.__calls.push(['host-start', req])
             if (window.__startFailure) throw new Error(window.__startFailure)
             return {
               id: 'pc-self', name: '测试PC', width: req.width, height: req.height, h264: req.h264,
               confirm: req.confirm, monitorExact: true, windowMode: !!req.window,
-              monitor: req.window ? '窗口 「记事本」（notepad.exe）' : 'DISPLAY1 1280×720 @ (0,0)，主屏',
+              monitor: req.window ? '应用 「记事本」（notepad.exe）' : 'DISPLAY1 1280×720 @ (0,0)，主屏',
             }
           },
           MatchSharedWindow: async (label, width, height) => {
@@ -105,7 +198,7 @@ try {
       },
     }
   }, { port: consolePort })
-  const entry = new URL('../cmd/desktop/ui/index.html', import.meta.url).href
+  const entry = `http://127.0.0.1:${consolePort}/index.html`
   await page.goto(entry)
   await page.fill('#server', 'https://relay.example.test')
   await page.fill('#username', 'alice')
@@ -263,6 +356,8 @@ try {
   // Without WebCodecs: JPEG snapshot mode, periodic frames, explicit stop.
   await page.evaluate(() => {
     window.clearInterval(window.__paint)
+    window.__SavedVideoEncoder = window.VideoEncoder
+    window.__SavedVideoFrame = window.VideoFrame
     window.VideoEncoder = undefined
   })
   await page.evaluate(fakeScreen)
@@ -290,10 +385,94 @@ try {
   assert.equal(hostOff.badge, '控制端')
   assert.equal(hostOff.label, '允许被控')
   await page.evaluate(() => window.clearInterval(window.__paint))
-  // Single-window mode: picking a window in the system dialog, then confirming
-  // it in TapSkip's picker when the match is ambiguous.
+  // 1) Native Single-Application Mode (单个应用): direct app list & Win32 frame
+  // stream WITHOUT getDisplayMedia!
+  await page.evaluate(() => {
+    window.VideoEncoder = window.__SavedVideoEncoder
+    window.VideoFrame = window.__SavedVideoFrame
+    Object.defineProperty(navigator.mediaDevices, 'getDisplayMedia', {
+      configurable: true,
+      value: async () => { throw new Error('single-app mode must NOT call getDisplayMedia') },
+    })
+  })
   await page.click('#share-window')
-  assert.match(await page.textContent('#share-help'), /单个程序窗口|那个程序窗口/)
+  await page.locator('#app-picker:not([hidden])').waitFor()
+  assert.match(await page.textContent('#share-help'), /选择一个运行中的程序/)
+  await page.waitForFunction(() => document.querySelectorAll('#app-list li').length === 2)
+  assert.match(await page.locator('#app-list li').nth(1).textContent(), /记事本.*notepad\.exe.*1000 × 640.*已最小化/)
+  await page.locator('#app-list li').nth(1).click()
+  await page.click('#app-refresh')
+  await page.waitForFunction(() => document.querySelectorAll('#app-list li')[1]?.getAttribute('aria-selected') === 'true')
+
+  winFrameState.status = 200
+  winFrameState.rawWidth = 1000
+  winFrameState.rawHeight = 640
+  winFrameState.requests.length = 0
+  await page.evaluate(() => { window.__video = [] })
+
+  await page.click('#host-toggle')
+  await page.waitForFunction(() => document.querySelector('#host-toggle').textContent === '停止被控')
+  const appStart = await page.evaluate(() => window.__calls.filter((c) => c[0] === 'host-start').at(-1)[1])
+  assert.equal(appStart.window, 8194, 'request carries directly selected app handle')
+  assert.equal(appStart.h264, true, 'single-app mode uses H.264 WebCodecs when available')
+  assert.deepEqual([appStart.width, appStart.height], [1000, 640])
+  assert(await page.evaluate(() => window.__calls.some((c) => c[0] === 'prepare-window' && c[1] === 8194)))
+  assert.match(await page.textContent('#fact-scope'), /记事本/)
+  assert.equal(await page.isDisabled('#share-screen'), true, 'scope locked while hosting')
+  assert.equal(await page.isDisabled('#app-refresh'), true, 'app refresh locked while hosting')
+
+  // Unattended viewer attaches: live H.264 stream from /__tapskip/window-frame!
+  await page.evaluate(() => window.__emit({ type: 'start', watching: true, allowed: true }))
+  await page.waitForFunction(() => window.__video.length >= 8, null, { timeout: 8000 })
+  const appVideo = await page.evaluate(() => window.__video)
+  for (const n of [7, 8, 5]) assert(appVideo[0].includes(n), `single-app stream must begin with SPS/PPS/IDR: ${appVideo[0]}`)
+  assert(appVideo.some((types) => types.includes(1)), 'single-app stream must emit H.264 delta frames')
+  assert(winFrameState.requests.length >= 8, 'frames fetched from /__tapskip/window-frame')
+
+  // Target application resizes on Windows (1000×640 -> 840×520): PadRelayHostMeta + new IDR!
+  const beforeResizeLen = await page.evaluate(() => window.__video.length)
+  winFrameState.rawWidth = 840
+  winFrameState.rawHeight = 520
+  await page.waitForFunction(() => window.__calls.some((c) => c[0] === 'host-meta' && c[1] === 840 && c[2] === 520))
+  await page.waitForFunction((n) => window.__video.slice(n).some((t) => t.includes(5)), beforeResizeLen)
+
+  // Target application temporarily minimized (204) -> sends minimized card, then restored (200) -> resumes!
+  const beforeMinLen = await page.evaluate(() => window.__video.length)
+  winFrameState.status = 204
+  await page.waitForFunction((n) => window.__video.slice(n).some((t) => t.includes(5)), beforeMinLen)
+  const afterMinLen = await page.evaluate(() => window.__video.length)
+  winFrameState.status = 200
+  await page.waitForFunction((n) => window.__video.length >= n + 4, afterMinLen, { timeout: 6000 })
+
+  // Target application closed by user (410) -> auto-stops hosting and notifies user!
+  winFrameState.status = 410
+  await page.waitForFunction(() => document.querySelector('#host-toggle').textContent === '允许被控', null, { timeout: 5000 })
+  assert.match(await page.textContent('#message'), /窗口已关闭/)
+
+  // 2) Native Single-Application Mode pure-Canvas JPEG fallback (no VideoEncoder & no VideoFrame).
+  winFrameState.status = 200
+  winFrameState.rawWidth = 800
+  winFrameState.rawHeight = 600
+  await page.evaluate(() => {
+    window.VideoEncoder = undefined
+    window.VideoFrame = undefined
+  })
+  const appJpegBase = await page.evaluate(() => window.__hostFrames || 0)
+  await page.click('#host-toggle')
+  await page.waitForFunction((n) => (window.__hostFrames || 0) >= n + 2, appJpegBase, { timeout: 5000 })
+  assert.equal(await page.evaluate(() => document.querySelector('#host-toggle').dataset.mode), 'jpeg')
+  winFrameState.status = 410
+  await page.waitForFunction(() => document.querySelector('#host-toggle').textContent === '允许被控', null, { timeout: 5000 })
+  await page.evaluate(() => {
+    window.VideoEncoder = window.__SavedVideoEncoder
+    window.VideoFrame = window.__SavedVideoFrame
+  })
+
+  // 3) Screen mode fallback: if the user chooses a window inside the system
+  // screen-share dialog, MatchSharedWindow / #window-picker still confines input;
+  // browser tabs are rejected.
+  await page.click('#share-screen')
+  assert.equal(await page.isVisible('#app-picker'), false)
   await page.evaluate(() => { window.clearInterval(window.__paint); window.__surface = 'window' })
   await page.evaluate(fakeScreen)
   await page.click('#host-toggle')
@@ -308,7 +487,6 @@ try {
   const matchCall = await page.evaluate(() => window.__calls.filter((c) => c[0] === 'match-window').at(-1))
   assert.deepEqual(matchCall.slice(2), [1280, 720])
   assert.match(await page.textContent('#fact-scope'), /记事本/)
-  assert.equal(await page.isDisabled('#share-screen'), true, 'scope locked while hosting')
   await page.click('#host-toggle')
   await page.waitForFunction(() => document.querySelector('#host-toggle').textContent === '允许被控')
 
@@ -330,7 +508,6 @@ try {
   await page.waitForFunction(() => /标签页/.test(document.querySelector('#message').textContent))
   assert.equal(await page.textContent('#host-toggle'), '允许被控')
   await page.evaluate(() => { window.clearInterval(window.__paint); window.__surface = 'monitor' })
-  await page.click('#share-screen')
 
   // Search and online filter.
   await page.fill('#search', 'pc-01')

@@ -38,6 +38,10 @@ const factScope = $('#fact-scope')
 const shareScreen = $('#share-screen')
 const shareWindow = $('#share-window')
 const shareHelp = $('#share-help')
+const appPicker = $('#app-picker')
+const appRefresh = $('#app-refresh')
+const appList = $('#app-list')
+const appEmpty = $('#app-empty')
 const confirmEl = $('#confirm')
 const confirmSeconds = $('#confirm-seconds')
 const confirmBar = $('#confirm-bar')
@@ -58,6 +62,9 @@ let lastView = null // last device list, re-rendered on search / filter
 let onlineOnly = false
 let currentDevice = null
 let toastTimer = 0
+let appWindows = []
+let selectedAppHandle = 0
+let loadingApps = false
 
 const defaultHostHelp = '默认关闭。开启后，这台 Windows 电脑会以被控端身份上线，同账号设备可以在自己的设备列表中选择它。'
 
@@ -113,6 +120,73 @@ function deviceKind(device) {
   return 'phone'
 }
 
+function renderAppList() {
+  appList.replaceChildren()
+  if (selectedAppHandle && !appWindows.some((w) => w.handle === selectedAppHandle)) {
+    selectedAppHandle = 0
+  }
+  if (!selectedAppHandle && appWindows.length > 0) {
+    selectedAppHandle = appWindows[0].handle
+  }
+  appList.hidden = appWindows.length === 0
+  appEmpty.hidden = appWindows.length > 0
+  for (const w of appWindows) {
+    const item = document.createElement('li')
+    const active = w.handle === selectedAppHandle
+    item.setAttribute('role', 'option')
+    item.setAttribute('aria-selected', String(active))
+    item.tabIndex = 0
+    item.dataset.handle = String(w.handle)
+    const title = document.createElement('b')
+    title.textContent = w.title || '未命名窗口'
+    title.title = w.title || ''
+    const details = []
+    if (w.process) details.push(w.process)
+    if (w.rect && w.rect.width > 0 && w.rect.height > 0) details.push(`${w.rect.width} × ${w.rect.height}`)
+    if (w.minimized) details.push('已最小化')
+    const sub = document.createElement('span')
+    sub.textContent = details.join(' · ')
+    item.append(title, sub)
+    const select = () => {
+      if (host) return
+      selectedAppHandle = w.handle
+      for (const li of appList.children) {
+        li.setAttribute('aria-selected', String(li === item))
+      }
+    }
+    item.addEventListener('click', select)
+    item.addEventListener('keydown', (e) => {
+      if (e.key === 'Enter' || e.key === ' ') {
+        e.preventDefault()
+        select()
+      }
+    })
+    appList.append(item)
+  }
+}
+
+async function refreshHostWindows(silent = true) {
+  if (loadingApps) return
+  const api = window.go && window.go.main && window.go.main.Desktop
+  if (!api || typeof api.HostWindows !== 'function') {
+    appWindows = []
+    renderAppList()
+    return
+  }
+  loadingApps = true
+  appRefresh.disabled = true
+  try {
+    const list = await api.HostWindows()
+    appWindows = Array.isArray(list) ? list : []
+    renderAppList()
+  } catch (error) {
+    if (!silent) setMessage(String(error), 'error')
+  } finally {
+    loadingApps = false
+    appRefresh.disabled = !!host
+  }
+}
+
 function setShareMode(mode) {
   shareMode = mode === 'window' ? 'window' : 'screen'
   localStorage.setItem('tapskip.host.share', shareMode)
@@ -120,9 +194,13 @@ function setShareMode(mode) {
   shareWindow.classList.toggle('on', shareMode === 'window')
   shareScreen.setAttribute('aria-pressed', String(shareMode === 'screen'))
   shareWindow.setAttribute('aria-pressed', String(shareMode === 'window'))
+  appPicker.hidden = shareMode !== 'window'
   shareHelp.textContent = shareMode === 'window'
-    ? '对方只能操作你选择的那个程序窗口；切换程序的按键（Win、Alt+Tab）会被屏蔽。'
+    ? '直接在下方选择一个运行中的程序：对方只能看到并操作该应用，切换程序的按键（Win、Alt+Tab）会被自动屏蔽。'
     : '对方可以操作你选择的那块显示器。'
+  if (shareMode === 'window' && !host) {
+    refreshHostWindows(true)
+  }
 }
 
 function setHostUI() {
@@ -135,6 +213,9 @@ function setHostUI() {
   hostConfirm.disabled = on
   shareScreen.disabled = on
   shareWindow.disabled = on
+  appPicker.hidden = shareMode !== 'window'
+  appRefresh.disabled = on || loadingApps
+  appList.classList.toggle('locked', on)
   const state = !on ? 'off'
     : host.reconnect ? 'reconnecting'
       : watching ? (host.allowed ? 'live' : 'waiting')
@@ -167,7 +248,7 @@ function setHostUI() {
     return
   }
   const confirm = info.confirm ? '每次连入都需本机确认' : '无人值守：连入后直接可操作'
-  const scope = info.windowMode ? '这个窗口' : '共享的屏幕'
+  const scope = info.windowMode ? '这个应用窗口' : '共享的屏幕'
   const status = watching
     ? (host.allowed ? `对方正在查看和操作${scope}，随时可以点「停止被控」。`
       : host.denied ? '已拒绝当前连接，对方只能看到提示画面。' : '有设备请求连接，等待你确认。')
@@ -355,10 +436,12 @@ const QUALITY = {
 }
 
 function evenSize(width, height, maxEdge) {
-  const scale = Math.min(1, maxEdge / Math.max(width, height))
+  const w = Math.max(2, Number(width) || 2)
+  const h = Math.max(2, Number(height) || 2)
+  const scale = Math.min(1, maxEdge / Math.max(w, h))
   return {
-    width: Math.max(2, Math.round((width * scale) / 2) * 2),
-    height: Math.max(2, Math.round((height * scale) / 2) * 2),
+    width: Math.max(2, Math.floor(w * scale + 1e-9) & ~1),
+    height: Math.max(2, Math.floor(h * scale + 1e-9) & ~1),
   }
 }
 
@@ -416,24 +499,125 @@ function drawPlaceholder(context, width, height, text) {
   context.fillText('TapSkip · 被控电脑确认后才会显示屏幕', width / 2, height / 2 + height / 14)
 }
 
-// Screen content may be shown only to an approved session (or when the user
-// turned confirmation off). Thumbnails between sessions follow the same rule.
+function sleepNativeLoop(current, ms) {
+  return new Promise((resolve) => {
+    const timer = window.setTimeout(() => {
+      if (current.wakeNativeLoop === wake) current.wakeNativeLoop = null
+      resolve()
+    }, ms)
+    const wake = () => {
+      window.clearTimeout(timer)
+      if (current.wakeNativeLoop === wake) current.wakeNativeLoop = null
+      resolve()
+    }
+    current.wakeNativeLoop = wake
+  })
+}
 function screenVisible() {
   return !!host && (!host.confirm || host.allowed)
 }
 
+async function fetchNativeWindowFrame(current, maxEdge) {
+  const resp = await fetch(`/__tapskip/window-frame?max=${Math.round(maxEdge)}`, { cache: 'no-store' })
+  if (resp.status === 410) return { closed: true }
+  if (resp.status === 204) return { paused: true }
+  if (!resp.ok) throw new Error(`读取应用窗口画面失败 (${resp.status})`)
+  const width = Number(resp.headers.get('x-frame-width')) || 0
+  const height = Number(resp.headers.get('x-frame-height')) || 0
+  const rawWidth = Number(resp.headers.get('x-raw-width')) || width
+  const rawHeight = Number(resp.headers.get('x-raw-height')) || height
+  const buf = await resp.arrayBuffer()
+  if (width < 2 || height < 2 || buf.byteLength !== width * height * 4) {
+    throw new Error('应用窗口画面数据尺寸不匹配')
+  }
+  current.captureWidth = rawWidth
+  current.captureHeight = rawHeight
+  const frame = { ok: true, buf, width, height, rawWidth, rawHeight }
+  current.lastNativeFrame = frame
+  return frame
+}
+
+function paintNativeFrame(context, frame, dstW, dstH) {
+  if (typeof VideoFrame !== 'undefined') {
+    const vf = new VideoFrame(frame.buf, {
+      format: 'BGRA',
+      codedWidth: frame.width,
+      codedHeight: frame.height,
+      timestamp: 0,
+    })
+    try {
+      context.drawImage(vf, 0, 0, dstW, dstH)
+      return
+    } finally {
+      vf.close()
+    }
+  }
+  const src = new Uint8Array(frame.buf)
+  const rgba = new Uint8ClampedArray(src.length)
+  for (let i = 0; i < src.length; i += 4) {
+    rgba[i] = src[i + 2]
+    rgba[i + 1] = src[i + 1]
+    rgba[i + 2] = src[i]
+    rgba[i + 3] = 255
+  }
+  const imgData = new ImageData(rgba, frame.width, frame.height)
+  if (frame.width === dstW && frame.height === dstH) {
+    context.putImageData(imgData, 0, 0)
+    return
+  }
+  const scratch = document.createElement('canvas')
+  scratch.width = frame.width
+  scratch.height = frame.height
+  scratch.getContext('2d').putImageData(imgData, 0, 0)
+  context.drawImage(scratch, 0, 0, dstW, dstH)
+}
+
+async function reportHostSizeIfChanged(current, width, height) {
+  if (current.reportedWidth === width && current.reportedHeight === height) return
+  current.reportedWidth = width
+  current.reportedHeight = height
+  try {
+    await window.go.main.Desktop.PadRelayHostMeta(width, height)
+  } catch {
+    // Ignore transient meta send errors if session is closing
+  }
+}
+
 async function sendHostSnapshot() {
-  if (!host || host.snapBusy || host.video.readyState < 2) return
+  if (!host || host.snapBusy) return
   const current = host
+  if (!current.windowHandle && screenVisible() && (!current.video || current.video.readyState < 2)) return
   current.snapBusy = true
   try {
     const canvas = document.createElement('canvas')
-    const size = evenSize(current.video.videoWidth, current.video.videoHeight, JPEG_MAX_EDGE)
+    let size = evenSize(current.captureWidth, current.captureHeight, JPEG_MAX_EDGE)
     canvas.width = size.width
     canvas.height = size.height
     const context = canvas.getContext('2d', { alpha: false })
-    if (screenVisible()) context.drawImage(current.video, 0, 0, size.width, size.height)
-    else drawPlaceholder(context, size.width, size.height, current.watching ? placeholderText() : '需要被控电脑确认')
+    if (!screenVisible()) {
+      drawPlaceholder(context, size.width, size.height, current.watching ? placeholderText() : '需要被控电脑确认')
+    } else if (current.windowHandle) {
+      const frame = await fetchNativeWindowFrame(current, JPEG_MAX_EDGE)
+      if (host !== current) return
+      if (frame.closed) {
+        await stopHost()
+        setMessage('被控应用窗口已关闭，已停止被控')
+        return
+      }
+      if (frame.paused) {
+        drawPlaceholder(context, size.width, size.height, '被控应用已最小化，点击画面即可恢复')
+      } else {
+        size = { width: frame.width, height: frame.height }
+        canvas.width = size.width
+        canvas.height = size.height
+        paintNativeFrame(context, frame, size.width, size.height)
+        if (!current.info || !current.info.h264) {
+          await reportHostSizeIfChanged(current, size.width, size.height)
+        }
+      }
+    } else {
+      context.drawImage(current.video, 0, 0, size.width, size.height)
+    }
     const image = canvas.toDataURL('image/jpeg', 0.6)
     const comma = image.indexOf(',')
     if (comma < 0) throw new Error('屏幕快照编码失败')
@@ -539,6 +723,67 @@ function startEncoder() {
   current.lastKey = -Infinity
   current.lastEncode = -Infinity
   current.nextDue = 0
+  if (current.windowHandle) {
+    current.nativeLoopActive = true
+    current.minimizedCardSent = false
+    requestKeyframe()
+    ;(async () => {
+      while (host === current && current.encoder && current.nativeLoopActive) {
+        const fps = (QUALITY[current.level] || QUALITY.mid).fps
+        const interval = 1000 / fps
+        const started = performance.now()
+        if (!screenVisible()) {
+          await sleepNativeLoop(current, 120)
+          continue
+        }
+        try {
+          const frame = await fetchNativeWindowFrame(current, current.maxEdge || H264_MAX_EDGE)
+          if (host !== current || !current.encoder || !current.nativeLoopActive) return
+          if (frame.closed) {
+            await stopHost()
+            setMessage('被控应用窗口已关闭，已停止被控')
+            return
+          }
+          if (frame.paused) {
+            if (!current.minimizedCardSent || current.forceKey) {
+              current.minimizedCardSent = true
+              drawPlaceholder(current.context, current.canvas.width, current.canvas.height, '被控应用已最小化，点击画面即可恢复')
+              encodeHostCanvas(true)
+            }
+            await sleepNativeLoop(current, 240)
+            continue
+          }
+          if (current.minimizedCardSent) {
+            current.minimizedCardSent = false
+            current.forceKey = true
+          }
+          if (frame.width !== current.canvas.width || frame.height !== current.canvas.height) {
+            current.canvas.width = frame.width
+            current.canvas.height = frame.height
+            configureEncoder()
+            reportHostSizeIfChanged(current, frame.width, frame.height)
+          }
+          const vf = new VideoFrame(frame.buf, {
+            format: 'BGRA',
+            codedWidth: frame.width,
+            codedHeight: frame.height,
+            timestamp: Math.round(performance.now() * 1000),
+          })
+          try {
+            encodeHostCanvas(false, vf)
+          } finally {
+            vf.close()
+          }
+        } catch {
+          await new Promise((r) => window.setTimeout(r, 200))
+          continue
+        }
+        const elapsed = performance.now() - started
+        await sleepNativeLoop(current, Math.max(4, interval - elapsed))
+      }
+    })()
+    return
+  }
   // Frames arrive only when the screen changes. A processor reads them as they
   // come (not throttled when the window is in the background); otherwise poll
   // the <video> element at the target frame rate.
@@ -571,6 +816,8 @@ function startEncoder() {
 
 function stopEncoder() {
   if (!host) return
+  host.nativeLoopActive = false
+  if (host.wakeNativeLoop) host.wakeNativeLoop()
   if (host.reader) host.reader.cancel().catch(() => {})
   if (host.processorTrack) host.processorTrack.stop()
   window.clearInterval(host.frameTimer)
@@ -592,7 +839,30 @@ function requestKeyframe() {
     encodeHostCanvas(true)
     return
   }
-  if (host.video.readyState >= 2) {
+  if (host.windowHandle) {
+    if (host.minimizedCardSent) {
+      drawPlaceholder(host.context, host.canvas.width, host.canvas.height, '被控应用已最小化，点击画面即可恢复')
+      encodeHostCanvas(true)
+    } else if (host.lastNativeFrame &&
+        host.lastNativeFrame.width === host.canvas.width &&
+        host.lastNativeFrame.height === host.canvas.height) {
+      const vf = new VideoFrame(host.lastNativeFrame.buf, {
+        format: 'BGRA',
+        codedWidth: host.lastNativeFrame.width,
+        codedHeight: host.lastNativeFrame.height,
+        timestamp: Math.round(performance.now() * 1000),
+      })
+      try {
+        encodeHostCanvas(true, vf)
+      } finally {
+        vf.close()
+      }
+    } else if (host.wakeNativeLoop) {
+      host.wakeNativeLoop()
+    }
+    return
+  }
+  if (host.video && host.video.readyState >= 2) {
     drawHostFrame(host.video)
     encodeHostCanvas(true)
   }
@@ -603,11 +873,16 @@ async function applyQuality(level, max) {
   host.level = QUALITY[level] ? level : 'mid'
   if (!host.info.h264) return
   const edge = Math.max(H264_MIN_EDGE, Math.min(H264_MAX_EDGE, max > 0 ? max : H264_MAX_EDGE))
-  const size = evenSize(host.video.videoWidth, host.video.videoHeight, edge)
+  host.maxEdge = edge
+  const baseW = host.windowHandle ? host.captureWidth : host.video.videoWidth
+  const baseH = host.windowHandle ? host.captureHeight : host.video.videoHeight
+  const size = evenSize(baseW, baseH, edge)
   const resized = size.width !== host.canvas.width || size.height !== host.canvas.height
   if (resized) {
     host.canvas.width = size.width
     host.canvas.height = size.height
+    host.reportedWidth = size.width
+    host.reportedHeight = size.height
     try {
       await window.go.main.Desktop.PadRelayHostMeta(size.width, size.height)
     } catch (error) {
@@ -631,7 +906,7 @@ function showConfirm() {
   hideConfirm()
   let left = CONFIRM_SECONDS
   confirmSeconds.textContent = String(left)
-  confirmScope.textContent = host.info && host.info.windowMode ? `窗口 ${host.info.monitor.replace(/^窗口 /, '')}` : '屏幕'
+  confirmScope.textContent = host.info && host.info.windowMode ? `应用 ${host.info.monitor.replace(/^(应用|窗口)\s*/, '')}` : '屏幕'
   confirmBar.style.width = '100%'
   confirmEl.hidden = false
   confirmDeny.focus() // safe default: Enter rejects
@@ -715,7 +990,7 @@ async function reconnectHost() {
   } catch (error) {
     if (host !== current || !current.reconnect) return
     const text = String(error)
-    if (/拒绝被控注册|请先登录|客户端已关闭/.test(text)) {
+    if (/拒绝被控注册|请先登录|客户端已关闭|已经关闭|已关闭/.test(text)) {
       await stopHost(false)
       setMessage('无法重新连接，已关闭被控：' + text)
       return
@@ -766,66 +1041,94 @@ async function onHostSignal(signal) {
 
 async function startHost() {
   if (!loggedIn || host) return
-  if (!navigator.mediaDevices || !navigator.mediaDevices.getDisplayMedia) {
-    setMessage('当前窗口不支持屏幕共享，无法开启被控')
-    return
-  }
   let stream = null
+  let video = null
+  let track = null
   let unsubscribe = null
   try {
-    stream = await navigator.mediaDevices.getDisplayMedia({
-      video: { frameRate: 30, displaySurface: shareMode === 'window' ? 'window' : 'monitor' }, audio: false,
-      selfBrowserSurface: 'exclude', monitorTypeSurfaces: 'include',
-    })
-    // Whatever the user picks in the system dialog decides the mode: a monitor
-    // (screen mode) or an application window (input confined to it). Browser
-    // tabs cannot be mapped to the desktop.
-    const track = stream.getVideoTracks()[0]
-    const settings = track?.getSettings?.() || {}
-    if (settings.displaySurface === 'browser') {
-      throw new Error('不支持共享浏览器标签页，请选择「整个屏幕」或一个程序窗口')
-    }
-    const windowMode = settings.displaySurface === 'window'
-    const video = document.createElement('video')
-    video.muted = true
-    video.playsInline = true
-    video.srcObject = stream
-    await new Promise((resolve, reject) => {
-      const timeout = window.setTimeout(() => reject(new Error('读取共享画面超时')), 8000)
-      video.onloadedmetadata = () => {
-        window.clearTimeout(timeout)
-        resolve()
+    let captureWidth = 0
+    let captureHeight = 0
+    let windowHandle = 0
+
+    if (shareMode === 'window') {
+      if (!selectedAppHandle) await refreshHostWindows(true)
+      if (!selectedAppHandle) {
+        setMessage('请先在应用列表中选择要被控的应用')
+        return
       }
-      video.onerror = () => {
-        window.clearTimeout(timeout)
-        reject(new Error('读取共享画面失败'))
+      if (!window.go?.main?.Desktop?.PrepareHostWindow) {
+        throw new Error('当前环境不支持原生应用捕获')
       }
-    })
-    await video.play().catch(() => {})
-    if (!video.videoWidth || !video.videoHeight) throw new Error('共享画面尺寸无效')
-    let chosenWindow = null
-    if (windowMode) {
-      const match = await window.go.main.Desktop.MatchSharedWindow(track.label || '', video.videoWidth, video.videoHeight)
-      chosenWindow = match.exact ? match.window : await pickWindow(match.candidates || [])
-      if (!chosenWindow) throw new Error('已取消：没有选择要共享的窗口')
-      setShareMode('window')
+      const winInfo = await window.go.main.Desktop.PrepareHostWindow(selectedAppHandle)
+      windowHandle = winInfo.handle
+      captureWidth = Number(winInfo.rect?.width) || 0
+      captureHeight = Number(winInfo.rect?.height) || 0
+      if (captureWidth < 16 || captureHeight < 16) throw new Error('所选应用窗口尺寸无效')
     } else {
-      setShareMode('screen')
+      if (!navigator.mediaDevices || !navigator.mediaDevices.getDisplayMedia) {
+        setMessage('当前窗口不支持屏幕共享，无法开启被控')
+        return
+      }
+      stream = await navigator.mediaDevices.getDisplayMedia({
+        video: { frameRate: 30, displaySurface: 'monitor' }, audio: false,
+        selfBrowserSurface: 'exclude', monitorTypeSurfaces: 'include',
+      })
+      track = stream.getVideoTracks()[0]
+      const settings = track?.getSettings?.() || {}
+      if (settings.displaySurface === 'browser') {
+        throw new Error('不支持共享浏览器标签页，请选择「整个屏幕」或使用「单个应用」')
+      }
+      const pickedWindowInDialog = settings.displaySurface === 'window'
+      video = document.createElement('video')
+      video.muted = true
+      video.playsInline = true
+      video.srcObject = stream
+      await new Promise((resolve, reject) => {
+        const timeout = window.setTimeout(() => reject(new Error('读取共享画面超时')), 8000)
+        video.onloadedmetadata = () => {
+          window.clearTimeout(timeout)
+          resolve()
+        }
+        video.onerror = () => {
+          window.clearTimeout(timeout)
+          reject(new Error('读取共享画面失败'))
+        }
+      })
+      await video.play().catch(() => {})
+      if (!video.videoWidth || !video.videoHeight) throw new Error('共享画面尺寸无效')
+      captureWidth = video.videoWidth
+      captureHeight = video.videoHeight
+      if (pickedWindowInDialog) {
+        const match = await window.go.main.Desktop.MatchSharedWindow(track.label || '', captureWidth, captureHeight)
+        const chosenWindow = match.exact ? match.window : await pickWindow(match.candidates || [])
+        if (!chosenWindow) throw new Error('已取消：没有选择要共享的窗口')
+        windowHandle = 0 // stream already comes from getDisplayMedia; confine input to chosenWindow.handle
+        captureWidth = video.videoWidth
+        captureHeight = video.videoHeight
+        // Pass chosenWindow.handle to Go for input confinement while keeping stream capture:
+        track.__confinedHandle = chosenWindow.handle
+      }
     }
-    const h264Size = evenSize(video.videoWidth, video.videoHeight, H264_MAX_EDGE)
+
+    const h264Size = evenSize(captureWidth, captureHeight, H264_MAX_EDGE)
     const h264 = await h264Supported(h264Size.width, h264Size.height)
-    const size = h264 ? h264Size : evenSize(video.videoWidth, video.videoHeight, JPEG_MAX_EDGE)
+    const maxEdge = h264 ? H264_MAX_EDGE : JPEG_MAX_EDGE
+    const size = h264 ? h264Size : evenSize(captureWidth, captureHeight, JPEG_MAX_EDGE)
     const canvas = document.createElement('canvas')
     canvas.width = size.width
     canvas.height = size.height
     const context = canvas.getContext('2d', { alpha: false })
     if (!context) throw new Error('无法创建屏幕画布')
+    const targetHandle = windowHandle || (track && track.__confinedHandle) || 0
     const request = {
       width: size.width, height: size.height, h264,
-      captureWidth: video.videoWidth, captureHeight: video.videoHeight, confirm: hostConfirm.checked,
-      window: chosenWindow ? chosenWindow.handle : 0,
+      captureWidth, captureHeight, confirm: hostConfirm.checked,
+      window: targetHandle,
     }
     host = {
+      windowHandle, captureWidth, captureHeight, maxEdge,
+      reportedWidth: size.width, reportedHeight: size.height,
+      lastNativeFrame: null, nativeLoopActive: false, minimizedCardSent: false,
       stream, video, canvas, context, info: null, request, confirm: request.confirm,
       level: 'mid', watching: false, allowed: false, denied: false, reconnect: null,
       confirmTimer: 0, placeholderTimer: 0,
@@ -860,7 +1163,7 @@ async function startHost() {
   } catch (error) {
     if (typeof unsubscribe === 'function') unsubscribe()
     if (stream) {
-      for (const track of stream.getTracks()) track.stop()
+      for (const t of stream.getTracks()) t.stop()
     }
     const registered = host && host.info
     host = null
@@ -881,8 +1184,10 @@ async function stopHost(notifyGo = true) {
   if (typeof current.unsubscribe === 'function') current.unsubscribe()
   host = null
   setHostUI()
-  for (const track of current.stream.getTracks()) track.stop()
-  current.video.srcObject = null
+  if (current.stream) {
+    for (const track of current.stream.getTracks()) track.stop()
+  }
+  if (current.video) current.video.srcObject = null
   if (notifyGo) {
     try {
       await window.go.main.Desktop.PadRelayHostStop()
@@ -908,6 +1213,7 @@ loginForm.addEventListener('submit', async (event) => {
     who.textContent = `${view.username} · ${view.server}`
     logoutButton.hidden = false
     setHostUI()
+    if (shareMode === 'window') refreshHostWindows(true)
     renderDevices(view)
     setMessage('')
     show('devices')
@@ -975,6 +1281,7 @@ for (const [button, value] of [[filterAll, false], [filterOnline, true]]) {
 }
 shareScreen.addEventListener('click', () => setShareMode('screen'))
 shareWindow.addEventListener('click', () => setShareMode('window'))
+appRefresh.addEventListener('click', () => refreshHostWindows(false))
 consoleReload.addEventListener('click', () => { if (currentDevice) openConsole(currentDevice) })
 consoleFull.addEventListener('click', () => {
   if (document.fullscreenElement) document.exitFullscreen().catch(() => {})

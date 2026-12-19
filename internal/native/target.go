@@ -21,13 +21,16 @@ type WindowTarget interface {
 
 // WindowInfo describes a top-level window offered for sharing.
 type WindowInfo struct {
-	Handle  uint64 `json:"handle"`
-	Title   string `json:"title"`
-	Process string `json:"process"`
-	Rect    Rect   `json:"rect"`
+	Handle    uint64 `json:"handle"`
+	Title     string `json:"title"`
+	Process   string `json:"process"`
+	Rect      Rect   `json:"rect"`
+	Minimized bool   `json:"minimized,omitempty"`
 }
 
 var (
+	// ErrWindowClosed: the shared window handle is no longer valid.
+	ErrWindowClosed = errors.New("共享的窗口已关闭")
 	// ErrTargetUnavailable: the shared window is minimized or closed.
 	ErrTargetUnavailable = errors.New("共享的窗口已最小化或关闭，输入已暂停")
 	// ErrTargetNotFocused: the shared window lost focus and could not be activated.
@@ -73,11 +76,17 @@ func guard(e Event) error {
 		if e.Phase == "up" || e.Phase == "cancel" {
 			return nil // releases always pass so no button stays held
 		}
+		if e.Phase == "down" {
+			_, vis := t.Rect()
+			if (!vis || !t.Foreground()) && !t.Focus() {
+				if !vis {
+					return ErrTargetUnavailable
+				}
+				return ErrTargetNotFocused
+			}
+		}
 		if _, ok := t.Rect(); !ok {
 			return ErrTargetUnavailable
-		}
-		if e.Phase == "down" && !t.Foreground() && !t.Focus() {
-			return ErrTargetNotFocused
 		}
 	case "wheel":
 		if _, ok := t.Rect(); !ok {
@@ -101,8 +110,15 @@ func guard(e Event) error {
 				return nil // releases always pass so nothing stays held
 			}
 		}
-		if !t.Foreground() && !t.Focus() {
+		_, vis := t.Rect()
+		if (!vis || !t.Foreground()) && !t.Focus() {
+			if !vis {
+				return ErrTargetUnavailable
+			}
 			return ErrTargetNotFocused
+		}
+		if _, ok := t.Rect(); !ok {
+			return ErrTargetUnavailable
 		}
 	}
 	return nil

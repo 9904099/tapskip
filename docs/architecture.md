@@ -80,7 +80,9 @@ sequenceDiagram
 ```
 
 - **编码**：WebCodecs `VideoEncoder`，codec `avc1.42E028`（Constrained Baseline，Level 4.0），`avc.format = "annexb"`（关键帧自带 SPS/PPS），长边不超过 1920（`quality.max` 可以调低，最低 360，变化时发 `meta`），码率与帧率跟随 `quality` 档位（low 1.2 Mbps / 20 fps，mid 3 Mbps / 24 fps，high 6 Mbps / 30 fps）。关键帧间隔 2 秒；收到 `start` / `keyframe` 时用当前画面立即补一个 IDR，因为静止画面不会产生新帧。
-- **取帧**：优先用 `MediaStreamTrackProcessor` 读采集帧（窗口在后台时不受定时器节流影响）；尺寸与编码尺寸一致时直接编码，不经过画布；否则先缩放到画布。按理想时间线控制节奏，使平均帧率等于目标帧率。
+- **取帧**：
+  - **整个屏幕**：通过 `getDisplayMedia` 选择显示器，优先用 `MediaStreamTrackProcessor` 读采集帧（窗口在后台时不受定时器节流影响）；尺寸与编码尺寸一致时直接编码，不经过画布。
+  - **单个应用**：不调用 WebView2 `getDisplayMedia`（规避 WebView2 系统弹窗与 `displaySurface` 元数据缺陷），由界面通过 `HostWindows` 直接列出运行中的应用窗口（含最小化窗口），调用 `PrepareHostWindow` 恢复窗口后，通过 Wails 进程内二进制通道 `/__tapskip/window-frame` 调用 Win32 `PrintWindow(PW_RENDERFULLCONTENT)` + `DWMWA_EXTENDED_FRAME_BOUNDS` 无阴影裁剪（不可用时回退桌面 `BitBlt`）输出不透明 `BGRA` 帧，直接封装为 WebCodecs `VideoFrame(BGRA)` 送入 `VideoEncoder`；窗口缩放时实时发送 `meta` 重配编码器，窗口关闭返回 `410` 自动停止被控。
 - **发送**：每个访问单元转成 base64，串行调用 `PadRelayHostVideo`，保证顺序；积压超过 6 帧时丢帧，直到下一个关键帧。
 - **回退**：`VideoEncoder` 不存在或不支持该配置时，注册时不带 `h264`，回退到 JPEG 快照（约 450 ms 一张）。
 - **按需采集**：收到 `start` 才开始编码，收到 `stop` 就停止；`getDisplayMedia` 流保持打开，以便下一次立即开始。
@@ -104,7 +106,7 @@ sequenceDiagram
 | 会话令牌 | PadRelay 会话是签名令牌，有效期 10 年，`/api/logout` 只清除 Cookie，令牌本身不会作废。控制台 URL 也带着它，不要外泄；令牌吊销需要服务端支持（见待办） |
 | 被控默认关闭 | 必须本机点击「允许被控」，并在系统选择器中选屏幕 |
 | 每场确认 | 默认开启。每次有控制端连入（`start`）都弹窗，30 秒未处理即拒绝；批准前 Go 侧丢弃全部远程输入，界面只编码提示画面，缩略图也是提示画面；`stop`、断线重连都会撤销授权。用户可以在本机取消勾选，改为无人值守 |
-| 指针范围 | 只映射到被共享的那块显示器（按原始分辨率匹配）；EXE 内嵌 Per-Monitor-V2 DPI 清单，坐标统一为物理像素；必须共享「整个屏幕」 |
+| 指针与输入范围 | **整个屏幕**：只映射到被共享的那块显示器（按原始分辨率匹配）；**单个应用**：1:1 映射到该应用 `DWMWA_EXTENDED_FRAME_BOUNDS` 窗口矩形（实时跟随窗口移动与缩放，远端点击可唤醒已最小化目标窗口），仅当该应用或其从属弹窗处于前台时注入按键，并拦截 `Win` / `Alt+Tab` / `Alt+Esc` / `Ctrl+Esc`。EXE 内嵌 Per-Monitor-V2 DPI 清单，坐标统一为物理像素 |
 | 断线 | 设备通道断开后保留屏幕共享并退避重连（1→30 秒）；注册被拒或会话失效时停止 |
 | 危险按键 | `power` 永不执行；其他按键使用白名单 |
 | 释放 | 停止、断线、退出、窗口关闭都会释放按住的键和按钮 |

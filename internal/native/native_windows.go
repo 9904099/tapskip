@@ -42,8 +42,10 @@ func apply(e Event) error {
 			width, height = getSystemMetrics(0), getSystemMetrics(1)
 			left, top = 0, 0
 		}
-		x, y := MapPointer(e.X, e.Y, Rect{Left: left, Top: top, Width: width, Height: height})
-		procSetCursorPos.Call(uintptr(int32(x)), uintptr(int32(y)))
+		if _, ok, winMode := targetArea(); !winMode || ok {
+			x, y := MapPointer(e.X, e.Y, Rect{Left: left, Top: top, Width: width, Height: height})
+			procSetCursorPos.Call(uintptr(int32(x)), uintptr(int32(y)))
+		}
 		switch e.Phase {
 		case "down":
 			flags := windowsMouseButtonFlags(e.Button, false)
