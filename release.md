@@ -1,0 +1,1 @@
+- Release success · v2.0.0-beta.1 · 2026-12-19T07:43:09Z · https://github.com/9904099/tapskip/releases/tag/v2.0.0-beta.1 · https://github.com/9904099/tapskip/actions/runs/50460805242
