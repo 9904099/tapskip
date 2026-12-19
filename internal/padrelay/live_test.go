@@ -82,7 +82,7 @@ func TestLivePadRelayHost(t *testing.T) {
 	if err := c.Login(ctx, os.Getenv("TAPSKIP_PADRELAY_USER"), os.Getenv("TAPSKIP_PADRELAY_PASSWORD")); err != nil {
 		t.Fatal(err)
 	}
-	host, err := c.StartHost(ctx, HostOptions{ID: "pc-host-live", Name: "PC Host", Width: 640, Height: 360})
+	host, err := c.StartHost(ctx, HostOptions{ID: "pc-host-live", Name: "PC Host", Width: 640, Height: 360, AutoAllow: true})
 	if err != nil {
 		t.Fatal(err)
 	}

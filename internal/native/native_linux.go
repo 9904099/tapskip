@@ -121,13 +121,6 @@ func release() error {
 	return first
 }
 
-func abs(n int) int {
-	if n < 0 {
-		return -n
-	}
-	return n
-}
-
 func displayPoint(nx, ny float64) (int, int, error) {
 	out, err := runX("getdisplaygeometry")
 	if err != nil {
@@ -142,17 +135,7 @@ func displayPoint(nx, ny float64) (int, int, error) {
 	if errW != nil || errH != nil || w < 1 || h < 1 {
 		return 0, 0, errors.New("无法读取显示尺寸")
 	}
-	x, y := int(nx*float64(w-1)), int(ny*float64(h-1))
-	if x < 0 {
-		x = 0
-	} else if x >= w {
-		x = w - 1
-	}
-	if y < 0 {
-		y = 0
-	} else if y >= h {
-		y = h - 1
-	}
+	x, y := MapPointer(nx, ny, Rect{Width: w, Height: h})
 	return x, y, nil
 }
 
@@ -202,4 +185,17 @@ func xKey(key string) string {
 		return key
 	}
 	return ""
+}
+
+// Monitors reports the X11 screen as one monitor (test backend only).
+func Monitors() ([]Monitor, error) {
+	out, err := runX("getdisplaygeometry")
+	if err != nil {
+		return nil, err
+	}
+	var w, h int
+	if _, err := fmt.Sscanf(strings.TrimSpace(out), "%d %d", &w, &h); err != nil || w < 1 || h < 1 {
+		return nil, errors.New("无法读取显示尺寸")
+	}
+	return []Monitor{{Name: "X11", Rect: Rect{Width: w, Height: h}, Primary: true}}, nil
 }

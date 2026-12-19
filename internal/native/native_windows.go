@@ -42,20 +42,8 @@ func apply(e Event) error {
 			width, height = getSystemMetrics(0), getSystemMetrics(1)
 			left, top = 0, 0
 		}
-		x, y := int(e.X*float64(width)), int(e.Y*float64(height))
-		if x < 0 {
-			x = 0
-		}
-		if x >= width {
-			x = width - 1
-		}
-		if y < 0 {
-			y = 0
-		}
-		if y >= height {
-			y = height - 1
-		}
-		procSetCursorPos.Call(uintptr(left+x), uintptr(top+y))
+		x, y := MapPointer(e.X, e.Y, Rect{Left: left, Top: top, Width: width, Height: height})
+		procSetCursorPos.Call(uintptr(int32(x)), uintptr(int32(y)))
 		var flags uintptr
 		switch e.Button {
 		case 0:

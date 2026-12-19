@@ -37,8 +37,10 @@ try {
       { id: 'phone-01', name: '测试手机', width: 1080, height: 2400, online: true, caps: ['h264', 'touch'] },
       { id: 'phone-02', name: '离线手机', width: 720, height: 1600, online: false, caps: [] },
       { id: 'pc-01', name: '测试电脑', width: 1280, height: 720, online: true, caps: ['touch', 'snapshot'] },
+      { id: 'pc-self', name: '本机', width: 1920, height: 1080, online: true, caps: ['h264', 'touch', 'snapshot'] },
     ]
-    const view = () => ({ username: 'alice', server: 'https://relay.example.test', devices: window.__devices })
+    const view = () => ({ username: 'alice', server: 'https://relay.example.test', localId: 'pc-self', devices: window.__devices })
+    window.__startFailure = ''
     window.go = {
       main: {
         Desktop: {
@@ -54,9 +56,16 @@ try {
             window.__calls.push(['console', device, snapshot])
             return `http://127.0.0.1:${port}/console?device=${encodeURIComponent(device)}${snapshot ? '&mode=snap' : ''}`
           },
-          PadRelayHostStart: async (width, height, h264) => {
-            window.__calls.push(['host-start', width, height, h264])
-            return { id: 'pc-test', name: '测试PC', width, height, h264 }
+          PadRelayHostStart: async (req) => {
+            window.__calls.push(['host-start', req])
+            if (window.__startFailure) throw new Error(window.__startFailure)
+            return {
+              id: 'pc-self', name: '测试PC', width: req.width, height: req.height, h264: req.h264,
+              confirm: req.confirm, monitor: 'DISPLAY1 1280×720 @ (0,0)，主屏', monitorExact: true,
+            }
+          },
+          PadRelayHostAllow: async (allow) => {
+            window.__calls.push(['host-allow', allow])
           },
           PadRelayHostVideo: async (data) => {
             const bin = atob(data)
@@ -92,10 +101,14 @@ try {
   await page.fill('#password', 'secret')
   await page.click('#login-button')
   await page.locator('#devices-view:not([hidden])').waitFor()
-  assert.equal(await page.locator('.device').count(), 3)
+  assert.equal(await page.locator('.device').count(), 4)
   const controlButtons = page.locator('.device button')
   assert.equal(await controlButtons.nth(0).isDisabled(), false)
   assert.equal(await controlButtons.nth(1).isDisabled(), true)
+  // This PC itself is marked and cannot be opened (no nested picture).
+  assert.equal(await page.locator('.device.local').count(), 1)
+  assert.equal(await controlButtons.nth(3).isDisabled(), true)
+  assert.match(await page.textContent('.device.local .status'), /本机/)
   assert.match(await page.textContent('#who'), /alice/)
   await controlButtons.nth(0).click()
   await page.locator('#console-view:not([hidden])').waitFor()
@@ -145,51 +158,91 @@ try {
     mode: document.querySelector('#host-toggle').dataset.mode,
   }))
   const start = hostOn.calls.find((call) => call[0] === 'host-start')
-  assert(start && start[3] === true, `H.264 host expected: ${JSON.stringify(start)}`)
-  assert.deepEqual(start.slice(1, 3), [1280, 720])
+  assert(start && start[1].h264 === true, `H.264 host expected: ${JSON.stringify(start)}`)
+  assert.deepEqual([start[1].width, start[1].height, start[1].captureWidth, start[1].captureHeight], [1280, 720, 1280, 720])
+  assert.equal(start[1].confirm, true, 'confirmation is on by default')
   assert(hostOn.badge.includes('被控中'))
   assert.equal(hostOn.label, '停止被控')
   assert.equal(hostOn.mode, 'h264')
+  assert.match(await page.textContent('#host-help'), /DISPLAY1.*每次连入都需本机确认/)
+  assert.equal(await page.isDisabled('#host-confirm'), true, 'setting locked while hosting')
   assert.equal(await page.evaluate(() => window.__video.length), 0, 'no video before a viewer attaches')
 
-  // Viewer attaches: an IDR with SPS/PPS first, then a continuing stream.
-  await page.evaluate(() => window.__emit({ type: 'start', watching: true }))
-  await page.waitForFunction(() => window.__video.length >= 10, null, { timeout: 8000 })
+  // Viewer attaches, not yet approved: dialog + placeholder IDR only.
+  await page.evaluate(() => window.__emit({ type: 'start', watching: true, allowed: false }))
+  await page.locator('#confirm:not([hidden])').waitFor()
+  assert.match(await page.textContent('#mode-badge'), /等待确认/)
+  await page.waitForFunction(() => window.__video.length >= 1)
+  await page.waitForTimeout(600)
+  const pending = await page.evaluate(() => window.__video)
+  for (const n of [7, 8, 5]) assert(pending[0].includes(n), `placeholder must be an IDR with SPS/PPS: ${pending[0]}`)
+  assert(pending.length <= 3, `no live screen before approval (${pending.length} units)`)
+  assert(pending.every((types) => types.includes(5)), 'only placeholder keyframes before approval')
+
+  // Approve: live stream with delta frames.
+  await page.click('#confirm-allow')
+  await page.locator('#confirm').waitFor({ state: 'hidden' })
+  await page.waitForFunction(() => window.__calls.some((c) => c[0] === 'host-allow' && c[1] === true))
+  await page.waitForFunction((n) => window.__video.length >= n + 10, pending.length, { timeout: 8000 })
   const video = await page.evaluate(() => window.__video)
-  for (const n of [7, 8, 5]) assert(video[0].includes(n), `first unit must carry SPS/PPS/IDR: ${video[0]}`)
-  assert(video.some((types) => types.includes(1)), 'delta frames expected')
+  assert(video.slice(pending.length).some((types) => types.includes(1)), 'delta frames expected after approval')
   assert.match(await page.textContent('#mode-badge'), /正在被控制/)
 
   // Keyframe request: a new IDR arrives promptly.
   const before = video.length
-  await page.evaluate(() => window.__emit({ type: 'keyframe', watching: true }))
+  await page.evaluate(() => window.__emit({ type: 'keyframe', watching: true, allowed: true }))
   await page.waitForFunction((n) => window.__video.slice(n).some((t) => t.includes(5)), before)
 
   // Quality: long edge 640 → 640×360 meta, encoding continues.
-  await page.evaluate(() => window.__emit({ type: 'quality', level: 'low', max: 640, watching: true }))
+  await page.evaluate(() => window.__emit({ type: 'quality', level: 'low', max: 640, watching: true, allowed: true }))
   await page.waitForFunction(() => window.__calls.some((c) => c[0] === 'host-meta' && c[1] === 640 && c[2] === 360))
   const afterQuality = await page.evaluate(() => window.__video.length)
   await page.waitForFunction((n) => window.__video.slice(n).some((t) => t.includes(5)), afterQuality)
 
   // Thumbnail request.
   const snaps = await page.evaluate(() => window.__hostFrames)
-  await page.evaluate(() => window.__emit({ type: 'snapshot', watching: true }))
+  await page.evaluate(() => window.__emit({ type: 'snapshot', watching: true, allowed: true }))
   await page.waitForFunction((n) => window.__hostFrames > n, snaps)
 
   // Last viewer leaves: encoding stops.
-  await page.evaluate(() => window.__emit({ type: 'stop', watching: false }))
+  await page.evaluate(() => window.__emit({ type: 'stop', watching: false, allowed: false }))
   await page.waitForTimeout(300)
   const stopped = await page.evaluate(() => window.__video.length)
   await page.waitForTimeout(400)
   assert.equal(await page.evaluate(() => window.__video.length), stopped, 'no encoding without viewers')
   assert.match(await page.textContent('#mode-badge'), /被控中/)
 
-  // Relay connection lost: UI resets without calling HostStop again.
+  // A new session asks again; denying keeps the placeholder.
+  await page.evaluate(() => window.__emit({ type: 'start', watching: true, allowed: false }))
+  await page.locator('#confirm:not([hidden])').waitFor()
+  await page.click('#confirm-deny')
+  await page.waitForFunction(() => window.__calls.some((c) => c[0] === 'host-allow' && c[1] === false))
+  assert.match(await page.textContent('#mode-badge'), /已拒绝/)
+  const denied = await page.evaluate(() => window.__video.length)
+  await page.waitForTimeout(700)
+  assert((await page.evaluate(() => window.__video.length)) - denied <= 2, 'denied session must not stream the screen')
+  await page.evaluate(() => window.__emit({ type: 'stop', watching: false, allowed: false }))
+
+  // Relay connection lost: keep sharing, re-register with the same request.
+  const starts = await page.evaluate(() => window.__calls.filter((c) => c[0] === 'host-start').length)
   const stopCalls = await page.evaluate(() => window.__calls.filter((c) => c[0] === 'host-stop').length)
   await page.evaluate(() => window.__emit({ type: 'closed', error: '被控连接已断开: test' }))
-  await page.waitForFunction(() => document.querySelector('#host-toggle').textContent === '允许被控')
-  assert.match(await page.textContent('#message'), /被控连接已断开/)
+  await page.waitForFunction(() => /重连中/.test(document.querySelector('#mode-badge').textContent))
+  assert.match(await page.textContent('#host-help'), /重连/)
+  await page.waitForFunction((n) => window.__calls.filter((c) => c[0] === 'host-start').length > n, starts, { timeout: 4000 })
+  await page.waitForFunction(() => document.querySelector('#mode-badge').textContent === '控制端 · 被控中')
+  const again = await page.evaluate(() => window.__calls.filter((c) => c[0] === 'host-start').at(-1)[1])
+  assert.deepEqual(again, start[1], 'reconnect reuses the original request')
+  assert.match(await page.textContent('#message'), /已重新连接/)
   assert.equal(await page.evaluate(() => window.__calls.filter((c) => c[0] === 'host-stop').length), stopCalls)
+
+  // Registration refused while reconnecting: give up and reset.
+  await page.evaluate(() => { window.__startFailure = 'PadRelay 拒绝被控注册: test' })
+  await page.evaluate(() => window.__emit({ type: 'closed', error: '被控连接已断开: test' }))
+  await page.waitForFunction(() => document.querySelector('#host-toggle').textContent === '允许被控', null, { timeout: 4000 })
+  assert.match(await page.textContent('#message'), /无法重新连接/)
+  assert.equal(await page.isDisabled('#host-confirm'), false)
+  await page.evaluate(() => { window.__startFailure = '' })
 
   // Without WebCodecs: JPEG snapshot mode, periodic frames, explicit stop.
   await page.evaluate(() => {
@@ -197,12 +250,19 @@ try {
     window.VideoEncoder = undefined
   })
   await page.evaluate(fakeScreen)
+  await page.uncheck('#host-confirm') // unattended
   const jpegBase = await page.evaluate(() => window.__hostFrames)
   await page.click('#host-toggle')
   await page.waitForFunction((n) => window.__hostFrames >= n + 3, jpegBase, { timeout: 5000 })
   const jpegStart = await page.evaluate(() => window.__calls.filter((c) => c[0] === 'host-start').at(-1))
-  assert.equal(jpegStart[3], false, 'fallback must register without H.264')
+  assert.equal(jpegStart[1].h264, false, 'fallback must register without H.264')
+  assert.equal(jpegStart[1].confirm, false, 'unattended request')
   assert.equal(await page.evaluate(() => document.querySelector('#host-toggle').dataset.mode), 'jpeg')
+  await page.evaluate(() => window.__emit({ type: 'start', watching: true, allowed: true }))
+  await page.waitForTimeout(150)
+  assert.equal(await page.isVisible('#confirm'), false, 'unattended sessions do not ask')
+  assert.match(await page.textContent('#mode-badge'), /正在被控制/)
+  assert.equal(await page.evaluate(() => localStorage.getItem('tapskip.host.confirm')), 'off')
   await page.click('#host-toggle')
   await page.waitForTimeout(120)
   const hostOff = await page.evaluate(() => ({
@@ -233,7 +293,7 @@ try {
   assert.equal(await page.inputValue('#username'), 'alice')
   assert.deepEqual(errors, [])
   console.log(
-    'PASS desktop UI: login, devices, console, H.264 host (start/IDR/keyframe/quality/snapshot/stop/closed), JPEG fallback, logout (stubbed bindings)',
+    'PASS desktop UI: login, devices (本机 marked), console, H.264 host with per-session confirm (placeholder/allow/deny), keyframe/quality/snapshot/stop, reconnect + give-up, JPEG unattended fallback, logout (stubbed bindings)',
   )
 } finally {
   await browser.close()

@@ -35,9 +35,12 @@ const (
 )
 
 // HostSignal is a relay request for the capture/encoder side (the window).
+// Allowed reports whether the current session may see the screen and send
+// input; with confirmation enabled it stays false until Allow(true).
 type HostSignal struct {
 	Type     string `json:"type"`
 	Watching bool   `json:"watching"`
+	Allowed  bool   `json:"allowed"`
 	Level    string `json:"level,omitempty"`
 	Max      int    `json:"max,omitempty"`
 	Error    string `json:"error,omitempty"`
@@ -53,6 +56,9 @@ type HostOptions struct {
 	// complete Annex B access unit per SendVideo call, with SPS/PPS before
 	// every IDR. Without it the relay console uses the JPEG snapshot mode.
 	H264 bool
+	// AutoAllow skips the per-session local confirmation (unattended use).
+	// Otherwise every start leaves input blocked until Allow(true).
+	AutoAllow bool
 	// OnSignal receives viewer and encoder requests. It runs on the connection
 	// goroutine and must return quickly.
 	OnSignal func(HostSignal)
@@ -64,6 +70,9 @@ type Host struct {
 	conn      *websocket.Conn
 	onSignal  func(HostSignal)
 	h264      bool
+	autoAllow bool
+	allowed   bool
+	dropped   int
 	writeMu   sync.Mutex
 	mu        sync.Mutex
 	closed    bool
@@ -120,7 +129,8 @@ func (c *Client) StartHost(ctx context.Context, options HostOptions) (*Host, err
 		}
 		return nil, fmt.Errorf("连接 PadRelay 设备通道失败: %w", err)
 	}
-	h := &Host{conn: conn, onSignal: options.OnSignal, h264: options.H264, done: make(chan struct{})}
+	h := &Host{conn: conn, onSignal: options.OnSignal, h264: options.H264, autoAllow: options.AutoAllow,
+		done: make(chan struct{})}
 	register := map[string]any{
 		"t":      "register",
 		"id":     options.ID,
@@ -174,6 +184,47 @@ func (h *Host) Watching() bool {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	return h.watching
+}
+
+// Allowed reports whether the current session has local approval.
+func (h *Host) Allowed() bool {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	return h.allowed
+}
+
+// Allow records the local decision for the current session. Denying (or
+// revoking) also releases any input still held.
+func (h *Host) Allow(allow bool) error {
+	h.mu.Lock()
+	if h.closed || !h.watching {
+		h.mu.Unlock()
+		return errors.New("当前没有控制请求")
+	}
+	h.allowed = allow
+	h.mu.Unlock()
+	if !allow {
+		_ = native.Release()
+	}
+	return nil
+}
+
+// Dropped counts remote input messages ignored because the session was not
+// approved (for tests and diagnostics).
+func (h *Host) Dropped() int {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	return h.dropped
+}
+
+// inputAllowed gates every remote input message on local approval.
+func (h *Host) inputAllowed() bool {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if !h.allowed {
+		h.dropped++
+	}
+	return h.allowed
 }
 
 func (h *Host) isClosed() bool {
@@ -267,6 +318,7 @@ func (h *Host) signal(signal HostSignal) {
 	}
 	h.mu.Lock()
 	signal.Watching = h.watching
+	signal.Allowed = h.allowed
 	h.mu.Unlock()
 	h.onSignal(signal)
 }
@@ -303,9 +355,12 @@ func (h *Host) loop() {
 	}
 }
 
+// setWatching starts or ends a session. Each start needs fresh approval
+// unless the host is unattended; each stop withdraws it.
 func (h *Host) setWatching(on bool) {
 	h.mu.Lock()
 	h.watching = on
+	h.allowed = on && h.autoAllow
 	h.mu.Unlock()
 }
 
@@ -343,6 +398,15 @@ func (h *Host) handleControl(message map[string]any) {
 			h.sendLastSnapshot()
 			h.signal(HostSignal{Type: SignalSnapshot})
 		}
+	case "touch", "text", "scroll2", "key":
+		if h.inputAllowed() {
+			h.applyInput(message)
+		}
+	}
+}
+
+func (h *Host) applyInput(message map[string]any) {
+	switch strVal(message["t"]) {
 	case "touch":
 		h.handleTouch(message)
 	case "text":
@@ -436,6 +500,7 @@ func (h *Host) close(cause error) {
 		h.mu.Lock()
 		h.closed = true
 		h.watching = false
+		h.allowed = false
 		stopped := h.stopped
 		h.mu.Unlock()
 		_ = h.conn.Close()

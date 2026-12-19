@@ -67,7 +67,7 @@ func TestHostRegistersPublishesSnapshotsAndMapsInput(t *testing.T) {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
-	host, err := client.StartHost(ctx, HostOptions{ID: "pc-test", Name: "测试电脑", Width: 1280, Height: 720})
+	host, err := client.StartHost(ctx, HostOptions{ID: "pc-test", Name: "测试电脑", Width: 1280, Height: 720, AutoAllow: true})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -98,6 +98,7 @@ func TestHostRegistersPublishesSnapshotsAndMapsInput(t *testing.T) {
 
 	conn := <-controlConn
 	controls := []map[string]any{
+		{"t": "start"},
 		{"t": "touch", "a": "down", "x": 0.25, "y": 0.5},
 		{"t": "text", "text": "a😀b"},
 		{"t": "scroll2", "x": 0.5, "y": 0.5, "dy": 120},
@@ -331,5 +332,117 @@ func TestHostWithoutH264RejectsVideoAndStopIsSilent(t *testing.T) {
 	case s := <-signals:
 		t.Fatalf("local stop must not signal: %+v", s)
 	case <-time.After(200 * time.Millisecond):
+	}
+}
+
+func TestHostRequiresLocalApprovalPerSession(t *testing.T) {
+	events := make(chan native.Event, 16)
+	releases := make(chan struct{}, 16)
+	oldHook, oldRelease := native.Hook, native.ReleaseHook
+	native.Hook = func(event native.Event) error { events <- event; return nil }
+	native.ReleaseHook = func() { releases <- struct{}{} }
+	t.Cleanup(func() { native.Hook, native.ReleaseHook = oldHook, oldRelease })
+
+	relay := newH264Relay(t)
+	signals := make(chan HostSignal, 16)
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	host, err := relay.client().StartHost(ctx, HostOptions{
+		ID: "pc-confirm", Width: 640, Height: 360,
+		OnSignal: func(signal HostSignal) { signals <- signal },
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer host.Stop()
+	<-relay.register
+	conn := <-relay.conn
+	touch := map[string]any{"t": "touch", "a": "down", "x": 0.5, "y": 0.5}
+
+	if err := host.Allow(true); err == nil {
+		t.Fatal("allow without a session must fail")
+	}
+	_ = conn.WriteJSON(map[string]any{"t": "start"})
+	if s := nextSignal(t, signals); s.Type != SignalStart || s.Allowed {
+		t.Fatalf("start must wait for approval: %+v", s)
+	}
+	_ = conn.WriteJSON(touch)
+	_ = conn.WriteJSON(map[string]any{"t": "text", "text": "x"})
+	_ = conn.WriteJSON(map[string]any{"t": "key", "k": "enter"})
+	waitFor(t, func() bool { return host.Dropped() == 3 })
+	select {
+	case e := <-events:
+		t.Fatalf("input before approval reached the system: %+v", e)
+	default:
+	}
+
+	if err := host.Allow(true); err != nil || !host.Allowed() {
+		t.Fatalf("allow: %v", err)
+	}
+	_ = conn.WriteJSON(touch)
+	if e := nextEvent(t, events, time.After(3*time.Second)); e.Action != "pointer" {
+		t.Fatalf("approved input: %+v", e)
+	}
+
+	// Revoking blocks input again and releases held keys/buttons.
+	drain(releases)
+	if err := host.Allow(false); err != nil || host.Allowed() {
+		t.Fatalf("revoke: %v", err)
+	}
+	waitFor(t, func() bool { return len(releases) > 0 })
+	_ = conn.WriteJSON(touch)
+	waitFor(t, func() bool { return host.Dropped() == 4 })
+
+	// A new session (stop, start) needs approval again.
+	_ = host.Allow(true)
+	_ = conn.WriteJSON(map[string]any{"t": "stop"})
+	if s := nextSignal(t, signals); s.Type != SignalStop || s.Allowed {
+		t.Fatalf("stop must withdraw approval: %+v", s)
+	}
+	_ = conn.WriteJSON(map[string]any{"t": "start"})
+	if s := nextSignal(t, signals); s.Type != SignalStart || s.Allowed {
+		t.Fatalf("second session must ask again: %+v", s)
+	}
+}
+
+func TestHostAutoAllowForUnattendedUse(t *testing.T) {
+	relay := newH264Relay(t)
+	signals := make(chan HostSignal, 4)
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	host, err := relay.client().StartHost(ctx, HostOptions{
+		ID: "pc-auto", Width: 640, Height: 360, AutoAllow: true,
+		OnSignal: func(signal HostSignal) { signals <- signal },
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer host.Stop()
+	<-relay.register
+	conn := <-relay.conn
+	_ = conn.WriteJSON(map[string]any{"t": "start"})
+	if s := nextSignal(t, signals); s.Type != SignalStart || !s.Allowed {
+		t.Fatalf("unattended start must be allowed: %+v", s)
+	}
+}
+
+func waitFor(t *testing.T, ok func() bool) {
+	t.Helper()
+	deadline := time.Now().Add(3 * time.Second)
+	for !ok() {
+		if time.Now().After(deadline) {
+			t.Fatal("condition not reached")
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+}
+
+func drain(ch chan struct{}) {
+	for {
+		select {
+		case <-ch:
+		default:
+			return
+		}
 	}
 }

@@ -10,7 +10,7 @@
 </head>
 <body>
   <header class="bar">
-    <div class="brand"><span class="mark" aria-hidden="true">⇄</span><span>TapSkip</span><small>PC 客户端</small></div>
+    <div class="brand"><span class="mark" aria-hidden="true">⇄</span><span>TapSkip</span><small id="version">PC 客户端</small></div>
     <div class="bar-right">
       <span id="who"></span>
       <span class="badge" id="mode-badge">控制端</span>
@@ -52,6 +52,7 @@
       <div>
         <h2>被控设置</h2>
         <p id="host-help">默认关闭。开启后，这台 Windows 电脑会以被控端身份上线，同账号设备可以在自己的设备列表中选择它。</p>
+        <label class="check"><input id="host-confirm" type="checkbox" checked> 每次有设备连入时都需要本机确认（推荐；取消勾选即为无人值守，连入后直接可操作）</label>
       </div>
       <button id="host-toggle" class="secondary" type="button">允许被控</button>
     </section>
@@ -63,5 +64,16 @@
     <div class="console-head"><span id="console-title"></span></div>
     <iframe id="console" title="设备控制台" allow="fullscreen; clipboard-read; clipboard-write"></iframe>
   </section>
+  <div id="confirm" class="overlay" role="alertdialog" aria-modal="true" aria-labelledby="confirm-title" hidden>
+    <div class="dialog">
+      <h2 id="confirm-title">有设备请求控制本机</h2>
+      <p>同账号的一台设备正在连接这台电脑，允许后对方可以看到你共享的屏幕，并操作鼠标和键盘。不认识这次请求就请拒绝。</p>
+      <p class="countdown"><span id="confirm-seconds">30</span> 秒后自动拒绝</p>
+      <div class="actions">
+        <button id="confirm-deny" class="secondary" type="button">拒绝</button>
+        <button id="confirm-allow" type="button">允许查看和控制</button>
+      </div>
+    </div>
+  </div>
 </body>
 </html>

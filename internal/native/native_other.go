@@ -9,3 +9,6 @@ func apply(Event) error {
 }
 
 func release() error { return nil }
+
+// Monitors is not available on this platform.
+func Monitors() ([]Monitor, error) { return nil, nil }

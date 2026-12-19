@@ -13,11 +13,15 @@ import (
 	"github.com/wailsapp/wails/v2/pkg/options"
 	"github.com/wailsapp/wails/v2/pkg/options/assetserver"
 	"github.com/wailsapp/wails/v2/pkg/runtime"
+	"tapskip.local/client/internal/native"
 	"tapskip.local/client/internal/padrelay"
 )
 
 //go:embed ui
 var uiFiles embed.FS
+
+// version is set with -ldflags "-X main.version=…" by the Makefile.
+var version = "2.0.0-dev"
 
 // Desktop is bound into the Wails window. It owns the PadRelay session and the
 // optional host (being-controlled) connection; the window only sees summaries.
@@ -30,19 +34,36 @@ type Desktop struct {
 }
 
 // PadRelayView is the non-secret state exposed to the PC client window.
+// LocalID is this PC's device id, so the list can mark it as "本机".
 type PadRelayView struct {
 	Username string            `json:"username"`
 	Server   string            `json:"server"`
+	LocalID  string            `json:"localId"`
 	Devices  []padrelay.Device `json:"devices"`
+}
+
+// HostStartRequest describes the screen the user shared. Width/Height are the
+// encoded size; CaptureWidth/CaptureHeight the native resolution used to find
+// the shared monitor. Confirm requires local approval for every session.
+type HostStartRequest struct {
+	Width         int  `json:"width"`
+	Height        int  `json:"height"`
+	H264          bool `json:"h264"`
+	CaptureWidth  int  `json:"captureWidth"`
+	CaptureHeight int  `json:"captureHeight"`
+	Confirm       bool `json:"confirm"`
 }
 
 // PadRelayHostView is the device identity returned when this PC is published.
 type PadRelayHostView struct {
-	ID     string `json:"id"`
-	Name   string `json:"name"`
-	Width  int    `json:"width"`
-	Height int    `json:"height"`
-	H264   bool   `json:"h264"`
+	ID           string `json:"id"`
+	Name         string `json:"name"`
+	Width        int    `json:"width"`
+	Height       int    `json:"height"`
+	H264         bool   `json:"h264"`
+	Confirm      bool   `json:"confirm"`
+	Monitor      string `json:"monitor"`
+	MonitorExact bool   `json:"monitorExact"`
 }
 
 func (d *Desktop) startup(ctx context.Context) {
@@ -59,10 +80,19 @@ func (d *Desktop) emitHost(host *padrelay.Host, signal padrelay.HostSignal) {
 		d.host = nil
 	}
 	d.mu.Unlock()
-	if ctx != nil {
-		runtime.EventsEmit(ctx, hostEvent, signal)
+	if ctx == nil {
+		return
 	}
+	if signal.Type == padrelay.SignalStart && !signal.Allowed {
+		// Someone asks for this screen: bring the window up for the decision.
+		runtime.WindowUnminimise(ctx)
+		runtime.WindowShow(ctx)
+	}
+	runtime.EventsEmit(ctx, hostEvent, signal)
 }
+
+// Version returns the client version (set at build time).
+func (d *Desktop) Version() string { return version }
 
 func (d *Desktop) shutdown(context.Context) {
 	d.mu.Lock()
@@ -72,6 +102,7 @@ func (d *Desktop) shutdown(context.Context) {
 }
 
 func (d *Desktop) stopHostLocked() {
+	native.SetPointerArea(native.Rect{})
 	if d.host != nil {
 		if err := d.host.Stop(); err != nil {
 			log.Print(err)
@@ -102,7 +133,8 @@ func (d *Desktop) PadRelayLogin(server, username, password string) (PadRelayView
 		return PadRelayView{}, err
 	}
 	d.padrelay = client
-	return PadRelayView{Username: client.Username(), Server: client.Server(), Devices: devices}, nil
+	localID, _ := desktopHostIdentity()
+	return PadRelayView{Username: client.Username(), Server: client.Server(), LocalID: localID, Devices: devices}, nil
 }
 
 // PadRelayDevices refreshes the device list for the current PadRelay session.
@@ -119,7 +151,8 @@ func (d *Desktop) PadRelayDevices() (PadRelayView, error) {
 	if err != nil {
 		return PadRelayView{}, err
 	}
-	return PadRelayView{Username: d.padrelay.Username(), Server: d.padrelay.Server(), Devices: devices}, nil
+	localID, _ := desktopHostIdentity()
+	return PadRelayView{Username: d.padrelay.Username(), Server: d.padrelay.Server(), LocalID: localID, Devices: devices}, nil
 }
 
 // PadRelayConsole returns the PadRelay web console address for one device. The
@@ -139,10 +172,9 @@ func (d *Desktop) PadRelayConsole(deviceID string, snapshot bool) (string, error
 	return d.padrelay.ConsoleURL(deviceID)
 }
 
-// PadRelayHostStart registers this PC as a PadRelay 1.x device. The caller has
-// already selected a screen and supplies the capture dimensions; h264 is true
-// when the window can encode H.264 with WebCodecs.
-func (d *Desktop) PadRelayHostStart(width, height int, h264 bool) (PadRelayHostView, error) {
+// PadRelayHostStart registers this PC as a PadRelay 1.x device for the screen
+// the user just shared, and limits remote pointer input to that monitor.
+func (d *Desktop) PadRelayHostStart(req HostStartRequest) (PadRelayHostView, error) {
 	d.mu.Lock()
 	defer d.mu.Unlock()
 	if d.closed {
@@ -151,20 +183,24 @@ func (d *Desktop) PadRelayHostStart(width, height int, h264 bool) (PadRelayHostV
 	if d.padrelay == nil {
 		return PadRelayHostView{}, errors.New("请先登录中继服务器")
 	}
-	if width <= 0 || height <= 0 || width > 16384 || height > 16384 {
+	if req.Width <= 0 || req.Height <= 0 || req.Width > 16384 || req.Height > 16384 {
 		return PadRelayHostView{}, errors.New("被控画面尺寸无效")
 	}
 	d.stopHostLocked()
-	id, name := desktopHostIdentity()
+	view := PadRelayHostView{Width: req.Width, Height: req.Height, H264: req.H264, Confirm: req.Confirm}
+	view.Monitor, view.MonitorExact = selectMonitor(req.CaptureWidth, req.CaptureHeight)
+	view.ID, view.Name = desktopHostIdentity()
 	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 	defer cancel()
 	// Signals keep their relay order (start before stop) on one emitter goroutine.
 	signals := make(chan padrelay.HostSignal, 64)
 	host, err := d.padrelay.StartHost(ctx, padrelay.HostOptions{
-		ID: id, Name: name, Width: width, Height: height, H264: h264,
-		OnSignal: func(signal padrelay.HostSignal) { signals <- signal },
+		ID: view.ID, Name: view.Name, Width: req.Width, Height: req.Height, H264: req.H264,
+		AutoAllow: !req.Confirm,
+		OnSignal:  func(signal padrelay.HostSignal) { signals <- signal },
 	})
 	if err != nil {
+		native.SetPointerArea(native.Rect{})
 		return PadRelayHostView{}, err
 	}
 	d.host = host
@@ -185,7 +221,39 @@ func (d *Desktop) PadRelayHostStart(width, height int, h264 bool) (PadRelayHostV
 			}
 		}
 	}()
-	return PadRelayHostView{ID: id, Name: name, Width: width, Height: height, H264: h264}, nil
+	return view, nil
+}
+
+// selectMonitor finds the shared monitor by resolution and sets the pointer
+// area. It returns a label for the window and whether the match was unique.
+func selectMonitor(width, height int) (string, bool) {
+	monitors, err := native.Monitors()
+	if err != nil || len(monitors) == 0 {
+		native.SetPointerArea(native.Rect{})
+		return "整个桌面", false
+	}
+	if len(monitors) == 1 {
+		native.SetPointerArea(monitors[0].Rect)
+		return monitors[0].String(), true
+	}
+	m, found, unique := native.MatchMonitor(monitors, width, height)
+	if !found {
+		native.SetPointerArea(native.Rect{})
+		return "整个桌面（未找到与共享画面同分辨率的显示器）", false
+	}
+	native.SetPointerArea(m.Rect)
+	return m.String(), unique
+}
+
+// PadRelayHostAllow records the local decision for the current session.
+func (d *Desktop) PadRelayHostAllow(allow bool) error {
+	d.mu.Lock()
+	host := d.host
+	d.mu.Unlock()
+	if host == nil {
+		return errors.New("被控未开启")
+	}
+	return host.Allow(allow)
 }
 
 // PadRelayHostVideo publishes one H.264 Annex B access unit (base64).

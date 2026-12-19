@@ -100,7 +100,8 @@ try {
       PadRelayDevices: async () => ({ username: 'playback', server: 'relay', devices: [] }),
       PadRelayConsole: async () => 'about:blank',
       PadRelayLogout: ok,
-      PadRelayHostStart: (width, height, h264) => new Promise((resolve, reject) => {
+      PadRelayHostAllow: async () => {},
+      PadRelayHostStart: ({ width, height, h264, confirm }) => new Promise((resolve, reject) => {
         ws = new WebSocket(`${wsBase}/ws/device?s=${encodeURIComponent(session)}`)
         ws.binaryType = 'arraybuffer'
         ws.onopen = () => ws.send(JSON.stringify({
@@ -110,9 +111,9 @@ try {
         ws.onerror = () => reject(new Error('device ws error'))
         ws.onmessage = (event) => {
           const m = JSON.parse(event.data)
-          if (m.t === 'registered') resolve({ id: 'pc-playback', name: 'Playback PC', width, height, h264 })
+          if (m.t === 'registered') resolve({ id: 'pc-playback', name: 'Playback PC', width, height, h264, confirm, monitor: 'test', monitorExact: true })
           else if (m.t === 'error') reject(new Error(m.msg))
-          else if (m.t === 'start') { emit({ type: 'start', watching: true }); emit({ type: 'keyframe', watching: true }) }
+          else if (m.t === 'start') { emit({ type: 'start', watching: true, allowed: !confirm }); emit({ type: 'keyframe', watching: true }) }
           else if (m.t === 'stop') emit({ type: 'stop', watching: false })
           else if (m.t === 'keyframe') emit({ type: 'keyframe', watching: true })
           else if (m.t === 'quality') emit({ type: 'quality', level: m.level || 'mid', max: m.max || 0, watching: true })
@@ -163,13 +164,7 @@ try {
   const viewer = await browser.newPage()
   viewer.on('pageerror', (e) => errors.push('console: ' + e.message))
   await viewer.goto(`${base}/console?s=${encodeURIComponent(login.session)}&device=pc-playback`)
-  await viewer.waitForFunction(() => {
-    const v = document.getElementById('player')
-    return v && v.videoWidth > 0 && v.currentTime > 0.5
-  }, null, { timeout: 15000 })
-  const t1 = await viewer.evaluate(() => document.getElementById('player').currentTime)
-  await sleep(1500)
-  const played = await viewer.evaluate(() => {
+  const picture = () => viewer.evaluate(() => {
     const v = document.getElementById('player')
     const c = document.createElement('canvas')
     c.width = 32
@@ -179,6 +174,21 @@ try {
     const [r, gr, b] = g.getImageData(2, 2, 1, 1).data
     return { width: v.videoWidth, height: v.videoHeight, time: v.currentTime, r, g: gr, b }
   })
+  // Before local approval the console shows the placeholder card, not the screen.
+  await host.locator('#confirm:not([hidden])').waitFor({ timeout: 10000 })
+  await viewer.waitForFunction(() => document.getElementById('player')?.videoWidth > 0, null, { timeout: 15000 })
+  await sleep(500)
+  const waiting = await picture()
+  assert(waiting.r < 80 && waiting.g < 90, `placeholder expected before approval: ${JSON.stringify(waiting)}`)
+
+  await host.click('#confirm-allow')
+  await viewer.waitForFunction(() => {
+    const v = document.getElementById('player')
+    return v && v.videoWidth > 0 && v.currentTime > 0.5
+  }, null, { timeout: 15000 })
+  const t1 = await viewer.evaluate(() => document.getElementById('player').currentTime)
+  await sleep(1500)
+  const played = await picture()
   assert(played.time > t1 + 0.8, `console video must keep playing: ${t1} -> ${played.time}`)
   assert(played.width >= 640 && played.width % 2 === 0, `decoded width ${played.width}`)
   assert(played.r > 150 && played.g < 100 && played.b < 100, `decoded picture should be red: ${JSON.stringify(played)}`)
@@ -190,7 +200,7 @@ try {
   await sleep(800)
   assert.equal(await host.evaluate(() => window.__sent), sentAtStop, 'host must stop sending after the last viewer leaves')
   assert.deepEqual(errors, [], `${errors.join('\n')}\n${relayLog.slice(-800)}`)
-  console.log(`PASS console playback: UI H.264 → unmodified PadRelay → PadRelay console (${played.width}x${played.height}, playing, red), stop on detach`)
+  console.log(`PASS console playback: placeholder until local approval, then UI H.264 → unmodified PadRelay → PadRelay console (${played.width}x${played.height}, playing, red), stop on detach`)
 } finally {
   await browser?.close()
   uiServer?.close()
