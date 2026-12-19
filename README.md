@@ -1,43 +1,46 @@
 # TapSkip
 
-[产品路线](roadmap.md) · [技术方案](docs/architecture.md) · [原型验收](client-plan.md) · [待办](todo.md)
+**手机、平板和电脑之间的双向远程桌面。** TapSkip 2.0 以 [PadRelay 1.x](https://github.com/9904099/padrelay) 的中继服务器和 Android 客户端为基础，新增 Windows PC 客户端：一个 EXE 既能控制其他设备，也能允许被控。
 
-**TapSkip 是面向手机、平板和电脑的双向远程桌面项目。** 目标是让用户用手边的设备操作另一台设备，同时保留浏览器访问、私有组网和自建中继的选择。
+> [!IMPORTANT]
+> **当前状态：2.0 开发中，暂不交测。** Windows 客户端已能登录 PadRelay、列出设备、在窗口内打开控制台，并能以被控端身份上线（目前是低帧率快照，H.264 实时画面开发中）。Windows 与 Android 真机尚未验收。进度见 [todo.md](todo.md)。
 
-**当前尚未达到 2.0，暂不交测。** 路线已调整为以 PadRelay 1.x 的中继服务器和 Android 客户端为第一代基础，TapSkip 2.0 新增 Windows PC 客户端。当前 PC 客户端已能登录现有 PadRelay 中继、列出同账号设备、在窗口内打开兼容控制台，并可通过“允许被控”以低帧率快照模式接受旧协议控制；实时 H.264、TapSkip 原生界面和逐场确认的 PC 接入仍在后续阶段。**Windows 与 Android 真机、双 PC 和 Windows↔Android 实际桌面操作尚未实测。** 旧清单兼容工作和本轮目录同步改动也不是直接在线远控。详见[待办](todo.md#待完成)与[已实现范围](docs/2.0.md)。
+## 快速开始
 
-## 构建入口
+```bash
+sudo bash scripts/setup-dev.sh     # 一次性配置开发环境（Ubuntu 24.04）
+. /etc/profile.d/tapskip-dev.sh
+git clone ssh://git@github.com/9904099/padrelay.git ../padrelay   # 联测需要
+make deps
+make check                         # 完整回归 + 构建 out/TapSkip-Desktop-x64.exe
+```
 
-2.0 的路线是升级现有 PadRelay 1.x 中继服务端和 Android 端；新增的 [Windows PC 客户端](cmd/desk2/README.md) 当前接入 PadRelay 1.x 登录、设备列表、窗口内兼容控制台和低帧率快照被控设置。独立的 TapSkip Hub、Android 调试包和内嵌工作台保留为实验资产，不是当前产品主链路。开发自测使用临时账号和隔离服务。当前阶段沿用[产品路线](roadmap.md#版本路线)，用户测试以 [2.0 验收表](docs/2.0.md#进入用户测试的条件)为准。
+## 文档
 
-### M0 历史演练版
-
-有构建产物时，用现代浏览器打开 `out/TapSkip-Lab.html`。点击「我的手机 → 发起协助」，依次选择「同意查看 → 申请操作 → 允许操作」。在练习板上点选或输入文字，撤销权限后再试一次。结束后选择「换向演练」。另一个入口「允许控制本机」可直接模拟手机发起请求。
-
-从源码构建请看[开发说明](docs/development.md)。[长期交付计划](docs/delivery.md)列出 M0 至 M4 的成果与验收证据，版本号和产品路线分开记录。
-
-## 已确定的产品方向
-
-- 一个 PC 客户端提供「控制其他设备」和「允许控制本机」两个独立入口。电脑可以操作 Android 手机和平板，手机和平板也可以操作电脑。
-- 以[立项前的九章方案](docs/2026-12-14-original-plan.md)为规划基线。当时暂称 PadRelay Desktop，之后定名 **TapSkip**，作为独立项目维护。
-- PadRelay 1.x 服务端继续独立维护。TapSkip 评估既有设备、账号与中继兼容性，现有服务、账号、签名和发布渠道保持原状。
-
-## 用户如何使用
-
-产品首页围绕「我的设备」设计。例如，用户在手机上选中家里的电脑，经电脑端确认后查看桌面，另行允许操作后用触控板翻阅文档。结束后，用户可以在同一个 PC 客户端选中平板，用电脑键盘编辑平板上的文字。
-
-M0 只在本地演练。2.0 开发版从同一 Hub 下的在线设备列表发起请求。仅在当前共享场次显示缩略图，结束后清除。临时邀请码仍是早期原型提案。
-
-## 文档导航
-
-| 要回答的问题 | 在哪里查看和更新 |
+| 文档 | 内容 |
 | --- | --- |
-| 计划支持哪些设备和功能，各阶段怎样衡量 | [产品路线图](roadmap.md)维护平台、版本、交互和产品性能目标 |
-| 哪些能力可复用，为什么选这些技术 | [技术方案与兼容性](docs/architecture.md)维护候选架构、连接路径、参考实现与验证依据 |
-| 首轮用什么设备、如何操作、怎样算通过 | [双机原型计划](client-plan.md)维护实验分组、会话状态和验收方法 |
-| 做到了哪一步，哪些选择还没定 | [待办](todo.md)维护 TS 编号、选择结果、完成状态和证据链接 |
-| 原始提案和界面草图 | [九章原文](docs/2026-12-14-original-plan.md)保留原始提案和界面草图 |
+| [产品文档](docs/product.md) | 定位、场景、平台矩阵、版本路线、2.0 功能清单、权限规则、性能目标 |
+| [技术架构](docs/architecture.md) | 组件、关键流程、安全边界、技术选型、测试分层 |
+| [PadRelay 协议](docs/padrelay-protocol.md) | 中继 HTTP / WebSocket 接口与消息格式 |
+| [开发指南](docs/development.md) | 接手须知、目录结构、环境、命令、代码约定 |
+| [验收计划](docs/acceptance.md) | 2.0 真机验收用例与测量口径 |
+| [待办](todo.md) | 当前任务、优先级与完成证据 |
 
-## 名称与发布
+## 目录
 
-英文名已定。中文名「跳屏」与标语「轻轻一点，自由跨屏」仍是提案。此前检索发现 [Wire Grind 同名音频插件](https://www.wiregrind.com/tapskip)，对外发布前需另行核查名称、商标与域名。
+```
+cmd/desktop/        Windows 客户端（Wails 入口 + 嵌入界面 ui/）
+internal/padrelay/  PadRelay 1.x 客户端（登录、设备、被控设备通道）
+internal/native/    系统输入（Windows SendInput / Linux 测试后端）
+tests/              端到端测试（界面、PadRelay 联测）
+scripts/            开发环境配置
+docs/               文档；docs/archive/ 为历史资料
+```
+
+## 名称
+
+英文名 TapSkip 已定；中文名「跳屏」与标语「轻轻一点，自由跨屏」仍是提案。已存在同名音频插件，对外发布前需核查商标与域名。
+
+## 许可
+
+PadRelay 为 MIT 许可。本项目只参考 TailRemote（AGPL-3.0）等项目的设计和测试方法，不引入其代码。

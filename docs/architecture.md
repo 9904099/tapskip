@@ -1,67 +1,122 @@
-# TapSkip 技术方案与兼容性
+# TapSkip 技术架构
 
-[项目入口](../README.md) · [产品路线图](../roadmap.md) · [原型验收](../client-plan.md) · [首轮决策表](../todo.md#首轮决策表) · [原始架构](2026-12-14-original-plan.md#四我建议的新技术架构)
+[项目入口](../README.md) · [产品文档](product.md) · [PadRelay 协议](padrelay-protocol.md) · [开发指南](development.md)
 
-设计稿 · 2026-12-15。本文保留原提案与候选架构。[2.0 开发版](2.0.md)已采用 Go Hub 同源 WebSocket 中继、浏览器工作台、Wails 启动器和 Android 前台投屏。WebRTC 与路径优选仍为后续设计。[M0](development.md)独立保留。
+v1.0 · 2026-12-19。描述当前主链路：**PadRelay 1.x 中继 + Android 客户端 + TapSkip Windows 客户端**。此前的自建 TapSkip Hub、Vue 工作台、Android 调试包和 M0 离线演练已删除，代码存档在 git tag `archive/pre-cleanup-2026-12-19`。
 
-## 组件分工
+## 1. 系统总览
 
-用户在控制端选择目标。被控设备本地决定共享范围和操作权限。画面从被控端传向控制端，获准的交互沿相反方向传递。两端交换角色后，沿用同一套控制台和会话状态，新会话独立确认。
+```mermaid
+flowchart LR
+  subgraph PadRelay["PadRelay 1.x 中继（Go，独立仓库）"]
+    API["HTTP API"]
+    DEV["设备通道 ws/device"]
+    CTL["控制通道 ws/control"]
+    CON["Web 控制台"]
+  end
+  subgraph PC["TapSkip Windows 客户端（本仓库）"]
+    UI["WebView2 界面 cmd/desktop/ui"]
+    GO["Go 进程 cmd/desktop"]
+    PR["internal/padrelay"]
+    NI["internal/native SendInput"]
+  end
+  AND["PadRelay Android App（独立仓库）"]
+  BR["浏览器"]
 
-| 组件 | 职责 | 需验证的边界 |
+  UI -- "Wails 绑定" --> GO --> PR
+  PR -- "登录 / 设备列表" --> API
+  UI -- "iframe 控制台" --> CON --> CTL
+  PR -- "被控：注册、视频、接收输入" --> DEV
+  PR --> NI
+  AND -- "被控" --> DEV
+  AND -- "控制" --> CTL
+  BR --> CON
+```
+
+## 2. 仓库与组件
+
+| 仓库 / 目录 | 职责 | 状态 |
 | --- | --- | --- |
-| Desktop | 两个入口、托盘、本机提示和结束共享。平台模块负责采集与编码 | 关闭共享源、锁屏或进入受保护桌面时停止协助。单窗口先限查看 |
-| Android | 在 App 中打开共用控制页，作为被控端时使用系统投屏与可见的前台服务 | 分别核实投屏、操作能力和分发要求。单应用共享或坐标范围不确定时限查看 |
-| Web | 用同一套设备卡、播放器、手势、软键盘和状态提示服务浏览器和嵌入页面 | 本机确认、撤销和停止由被控端原生界面处理。只向控制端展示当前允许的操作 |
-| Server | 账号下的设备目录、连接协商、会话状态和自建中继 | 分开验证设备归属、连接建立、画面呈现和操作许可。旧账号与现网服务保持原样 |
-| Shared | 共享角色、设备能力、传输选项和诊断字段的定义 | 能力声明、本次同意、当前可用性分别判断。缺少信息时关闭对应功能并说明原因 |
+| `github.com/9904099/padrelay` `server/` | 中继：账号、设备注册、视频转发、IDR 缓存、Web 控制台 | 1.3.28，2.0 不要求修改 |
+| `github.com/9904099/padrelay` `android/` | Android 被控端与控制端 | 1.3.28，按需升级 |
+| 本仓库 [cmd/desktop](../cmd/desktop/main_windows.go) | Wails 应用入口；把 `Desktop` 绑定到窗口；管理 PadRelay 会话和被控连接 | Windows 专用 |
+| 本仓库 [cmd/desktop/ui](../cmd/desktop/ui/index.html) | 原生 HTML/JS 界面：登录、设备列表、内嵌控制台、被控设置、屏幕采集与编码 | 没有构建步骤，直接嵌入 |
+| 本仓库 [internal/padrelay](../internal/padrelay/client.go) | PadRelay 客户端：REST 登录 / 设备列表 / 控制台 URL；[host.go](../internal/padrelay/host.go) 负责设备通道 | 跨平台，可在 Linux 测试 |
+| 本仓库 [internal/native](../internal/native/native.go) | 系统输入：Windows `SendInput`（键鼠、滚轮、Unicode）；Linux 用 xdotool 后端做测试 | 跨平台接口 |
 
-### 桌面选型
+## 3. 关键流程
 
-[原方案首选](2026-12-14-original-plan.md#五pc-客户端用什么技术开发)是 **Go + Wails + Vue 3 / TypeScript**，Windows 使用 WebView2，macOS 评估 WKWebView。平台采集和编码可以用原生模块。Win32/C++ + WebView2 作为 Windows 单平台对照项，选型仍待实测。
+### 3.1 控制其他设备
 
-在同一台电脑上用相同的控制页、分辨率、画面素材和网络，比较包体、额外运行时下载量、空闲 CPU、实际首帧、输入法、缩放与按键释放。若差异出现在播放器，先单独比较原生视频渲染与 WebView 播放，避免把采集或编码耗时算进桌面框架开销。
+1. 界面调用 `PadRelayLogin(server, user, pass)`。Go 调 `/api/login`，把会话保存在进程内，窗口只拿到用户名和设备摘要。
+2. `PadRelayDevices()` 调 `/api/devices`；界面每 5 秒刷新一次。
+3. 打开设备时调 `PadRelayConsole(id, snapshot)`，得到 `/console?s=…&device=…`，在窗口内的 iframe 中打开。设备没有 `h264` 能力时追加 `mode=snap`。
+4. 画面与操作都由 PadRelay 控制台完成（`/ws/control`，JMuxer 播放 H.264）。2.1 再换成 TapSkip 原生控制界面。
 
-### 平台采集与视频
+### 3.2 允许控制本机（被控）
 
-| 平台 | 候选实现 | 重点测试 |
+```mermaid
+sequenceDiagram
+  participant UI as WebView2 界面
+  participant Go as Go Desktop / Host
+  participant R as PadRelay 设备通道
+  participant C as 控制端
+  UI->>UI: getDisplayMedia 选择屏幕
+  UI->>Go: PadRelayHostStart(w, h, h264)
+  Go->>R: register caps=[h264,h264-au,touch,snapshot]
+  R-->>Go: registered
+  C->>R: attach
+  R->>Go: start / keyframe
+  Go-->>UI: 事件 padrelay:host {watching, key}
+  UI->>UI: VideoEncoder(H.264 annexb) 编码
+  UI->>Go: PadRelayHostVideo(base64)
+  Go->>R: 二进制帧（完整访问单元）
+  R->>C: 转发
+  C->>R: touch / key / text / scroll2
+  R->>Go: 转发
+  Go->>Go: native.Apply → SendInput
+  C->>R: detach（最后一个观看者）
+  R->>Go: stop → 停止编码，释放输入
+```
+
+- **编码**：WebCodecs `VideoEncoder`，codec `avc1.42E028`（Constrained Baseline，Level 4.0），`avc.format = "annexb"`，长边不超过 1920，码率与帧率跟随 `quality` 档位。关键帧间隔 2 秒，收到 `keyframe` 时立即补一个。
+- **回退**：`VideoEncoder` 不存在或不支持该配置时，注册时不带 `h264`，回退到 JPEG 快照（约 450 ms 一张）。
+- **按需采集**：收到 `start` 才开始编码，收到 `stop` 就停止；`getDisplayMedia` 流保持打开，以便下一次立即开始。
+- **缩略图**：H.264 模式下仍响应 `cmd snapshot`，用当前画面生成一张 JPEG。
+
+### 3.3 输入执行
+
+`host.go` 把 PadRelay 消息转换为 `native.Apply` 事件：`touch` → 指针（0–1 归一化坐标映射到虚拟桌面）；`text` → Unicode 文本（每 256 个字符一段，换行转成 Enter）；`scroll2` → 滚轮（限幅 ±2000）；`key` → 按键（`back`→Esc，`home`→Win，`recents`→Alt+Tab，`power` 忽略）。停止、断线、退出时调用 `native.Release()`。
+
+## 4. 安全边界
+
+| 项 | 规则 |
+| --- | --- |
+| 凭据 | 密码只在登录时经过 Go 进程；被控注册改用会话参数 `?s=`，不再在内存里保留密码（见待办）；窗口和 localStorage 只保存服务器地址与用户名 |
+| 被控默认关闭 | 必须本机点击「允许被控」，并在系统选择器中选屏幕 |
+| 每场确认 | 有控制端连入（`start`）时，本机确认后才出画面、才执行输入（待实现） |
+| 危险按键 | `power` 永不执行；其他按键使用白名单 |
+| 释放 | 停止、断线、退出、窗口关闭都会释放按住的键和按钮 |
+| 传输 | 生产环境中继必须用 HTTPS / WSS；HTTP 只用于本机测试 |
+
+## 5. 技术选型
+
+| 选择 | 原因 |
+| --- | --- |
+| Go + Wails 2 + WebView2 | 单 EXE（约 10 MB），系统自带 WebView2；Go 侧可以交叉编译，和 PadRelay 服务端语言一致 |
+| 界面用原生 HTML/JS，不用框架 | 界面小，没有构建步骤，嵌入简单；2.1 做原生控制界面时再评估要不要引入框架 |
+| WebCodecs 编码，不用原生 MediaFoundation | WebView2 原生支持，不需要 cgo，可以在 Linux 上用 Chromium 测试；性能不够时再评估原生编码器 |
+| 复用 PadRelay 控制台 | 2.0 先交付端到端可用，原生控制界面放到 2.1 |
+
+**后续候选**（2.1 及以后按实测再定）：Windows 采集用 Windows.Graphics.Capture 或 DXGI，硬件编码评估 NVENC / AMF / Quick Sync；macOS 用 ScreenCaptureKit + VideoToolbox；Linux 用 Desktop Portal + PipeWire；直连用 Pion WebRTC。
+
+## 6. 测试分层
+
+| 层 | 内容 | 命令 |
 | --- | --- | --- |
-| Windows | [Windows.Graphics.Capture 系统选择器](https://learn.microsoft.com/en-us/windows/apps/develop/media-authoring-processing/screen-capture) 或 DXGI，评估 NVENC、AMF、Quick Sync 和软件回退 | 本机选择与取消、窗口尺寸变化、DPI、显示器坐标、关闭共享源 |
-| Android | 先核对现有 App，独立原型可用 Kotlin、[MediaProjection](https://developer.android.google.cn/media/grow/media-projection?hl=en) 与 MediaCodec | 每场取得投屏同意，处理旋转、系统停止和再次发起。实际操作能力另验 |
-| macOS | ScreenCaptureKit 与 VideoToolbox | 屏幕录制、辅助功能的独立许可与撤回 |
-| Linux | Desktop Portal、PipeWire，评估 VA-API / NVENC | 按桌面环境与显示协议分别验证采集和输入 |
-
-## 连接路径
-
-**使用时的优先级**沿用[原提案](2026-12-14-original-plan.md#连接优先级)。局域网、私网描述设备如何互达，WebRTC 描述传输方式，两者可同时出现。结果需分别记录网络和实际传输方式。
-
-| 顺位 | 预期路径 | 验证场景 |
-| --- | --- | --- |
-| P1 | 同局域网直连 | 两端在同一测试网，测量画面首次呈现与交互响应 |
-| P2 | EasyTier 等私网直连 | 设备处于不同局域网，已有私网可达，验证实际路径和时延 |
-| P3 | WebRTC P2P | 跨网直连可用时，记录协商结果、画质、丢包和首帧 |
-| P4 | 自建公网中继 | 仅中继可用时能建立会话，显示实际路径，测恢复时间和中继流量 |
-
-**验证顺序**与路径优先级分开安排。双机原型可用独立 Go 测试服务提供 HTTPS 控制页与 WSS 邀请、协商。评估 Pion 等成熟 WebRTC 实现，用视频轨传画面，用可靠有序的 DataChannel 传交互。先验 H.264，按双方能力另测 VP8。测试网络需两端互达、证书受信任。
-
-2.0 需额外验收中继兼容。分别评估既有 WebSocket 视频转发与标准 TURN，记录客户端协议和播放链的差异。2.1 再比较多条可用路径、动态码率、过期帧丢弃与静止降帧。路径切换完成以看到本场新画面为准，结束会话即撤销本场许可。
-
-## 参考实现与兼容边界
-
-2026-12-15 核对 PadRelay 1.3.30（49）的 Android 清单。TapSkip 只在隔离环境验证清单格式与本地关联。接入、签名复用和覆盖升级分别决策。
-
-| 既有证据 | 对 TapSkip 的影响 | 验证办法 |
-| --- | --- | --- |
-| [Android 同包双角色]和 WebView 控制页 | 共用 Web 控制台有现成先例 | 同一组画面与输入分别测 Chrome、Android WebView、WebView2 的呈现、焦点和中文输入 |
-| [Go 中继]已有 `devices`、`attach`、`attached`、`detach` | `attached` 只表示连接关系 | 核对同账号设备列表、不同账号设备隔离、离线状态。另验本机同意、实际出画和操作许可 |
-| [Android 能力声明]包含 `h264`、`touch`、`snapshot`，部分设备另有 `rtc2`、`dc`、`need_auth` | `touch` 标记与系统输入可用性分开判断 | `need_auth` 提示本机确认。旧设备缺少逐场确认能力时单列兼容说明 |
-| [控制台]与 [Android 手势及文本处理] | 沿用 `touch`、`key`、`text` 的交互含义，区分替换整框和光标处插入 | 测坐标换算、旋转、拖动取消、中文组合输入及按键释放 |
-| [Go 配置]默认关闭 P2P，注释记录投屏对象在回退时失效 | 每次 Android 投屏授权只创建一次虚拟显示器。由同一采集端持有，旋转时调整尺寸 | 先在 PC 验证连接切换，再测 Android 停止、重新同意和首帧。原型断线后结束本场 |
-| [首帧复盘]记录收到分片却 16 秒无画面，[耗电待办]记录无观众时仍持有唤醒锁 | 旧 H.264 分片走 WebSocket 与 JMuxer/MSE。WebRTC 视频轨另验 | 对照[视频队列]和[重连测试]验完整关键帧、缓冲、真实呈现及空闲资源 |
-| [PadLink 统一方案]拆分采集和输入 | 采集与输入可独立降级 | 在共享获准且输入不可用时验证仅查看。PadLink 继续作为独立设备 Web 服务维护 |
-
-### 其他参考与许可
-
-- [TailRemote v2.0.0](https://github.com/LewisOrton/tailremote/blob/v2.0.0/docs/i18n/README.zh-CN.md) 对应浏览器控制桌面的方向。参考[触控](https://github.com/LewisOrton/tailremote/blob/v2.0.0/tests/touch.test.mjs)、[键鼠](https://github.com/LewisOrton/tailremote/blob/v2.0.0/tests/input.test.mjs)和 [TailRTC 弱网测试](https://github.com/LewisOrton/tailremote/blob/v2.0.0/tailrtc/README.md)。其[发布测试](https://github.com/LewisOrton/tailremote/blob/v2.0.0/tests/e2e/release_smoke.py#L994-L1001)检查连接、解码至少 15 帧与视频宽度，TapSkip 另测实际画面呈现。
-- [RustDesk](https://github.com/rustdesk/rustdesk) 参考双角色与自建中继，[Sunshine](https://github.com/LizardByte/Sunshine) 和 [Moonlight](https://github.com/moonlight-stream) 参考编码与低延迟播放，[scrcpy](https://github.com/Genymobile/scrcpy) 参考 Android 投屏与交互。
-- [PadRelay 许可]为 MIT，[TailRemote 许可](https://github.com/LewisOrton/tailremote/blob/v2.0.0/LICENSE)为 AGPL-3.0。当前仅对照设计和测试方法，引入代码前另行核实许可及分发要求。
+| Go 单元测试 | 协议解析、输入映射、Windows 键码表、host 消息处理 | `make test` |
+| X11 实测 | 在 Xvfb 中用 xev 窗口验证真实键鼠事件与释放 | `make test-x11` |
+| 界面测试 | Chromium 加载 `cmd/desktop/ui`，用假 Wails 绑定走登录 / 设备 / 控制台 / 被控流程 | `make test-ui` |
+| PadRelay 联测 | 构建并启动未修改的 PadRelay 服务端，真实走登录、被控注册、快照 / 视频、attach、touch | `make compat` |
+| Windows 交叉编译 | `GOOS=windows` vet 与构建 | `make vet desktop` |
+| 真机验收 | Windows、Android 真机，见[验收计划](acceptance.md) | 人工 |

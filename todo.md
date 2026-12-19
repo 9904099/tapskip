@@ -1,63 +1,48 @@
 # TapSkip 待办
 
-[项目入口](README.md) · [项目记忆](memory.md) · [产品路线图](roadmap.md) · [技术方案](docs/architecture.md) · [原型计划](client-plan.md)
+[项目入口](README.md) · [产品文档](docs/product.md) · [验收计划](docs/acceptance.md) · [开发指南](docs/development.md)
 
-2026-12-15 · **当前尚未达到完整 2.0。** 用户明确需要连接后操作对方的鼠标、键盘和触控，不接受白板或独立应用作为完整替代。当前已实现账号、中继、屏幕共享及应用内协作，以及授权、令牌、队列转发、本地桥、Windows/Linux 原生输入后端和 Android 无障碍输入路径；**Windows/Android 真机及跨机实际桌面操作仍待验收**。已有结果见 [2.0 实现与验证](docs/2.0.md)。
+规则：从「进行中」的第一项开始；完成后勾选，并写上验证方式（命令或证据）。需要真机或用户决定的项标 **〔需用户〕**。
 
-## 待完成
+## 进行中 · 2.0 核心（P0）
 
-- [ ] **TS-04 · 优先** 系统级键鼠与触控。已有逐场授权、令牌、协议白名单、释放清理、Windows/Linux 原生输入后端、Android 无障碍输入路径和经本机桥复验的远端执行方案。见[2.0 实现与验证](docs/2.0.md)。
- - [x] 在获准会话中实现协议授权/撤销、输入转发与本机执行；隔离 X11 真实窗口和真实中继桥接测试通过。
- - [x] 修复系统鼠标无按键悬停和按住拖动，移动事件合并保留末位置；直连与经本机桥两条真实 X11 路径验收通过。Windows 方向键/Delete/Home/Page 键补扩展标志、虚拟键扫描失败不再误作 VK 255，映射单测及 Windows 目标交叉编译通过。
- - [x] 本机桥与直连 Hub 的系统输入改为按会话串行队列；30ms 延迟下最大并发 1，移动事件仅尾部合并，撤销/结束/token 轮换丢弃未发事件并补发释放；直连与桥接真实 X11 验收通过。
- - [x] 按键按物理 `code` 跟踪并保存按下时目标键名，左右修饰键按逻辑键去重；Shift 先松开的 `Shift+Digit1` 场景在真实 X11 中收到完整抬起。
- - [x] Hub 直连原生输入在取得后端锁后再次校验会话令牌；撤销发生在锁等待期间时请求被拒绝且后端不执行，竞态测试通过。
- - [x] 系统输入覆盖层增加 `touch-action: none`、右键菜单抑制和活动 pointerId 跟踪，隔离 Chromium/Xvfb 验证通过；移动端实机触摸和系统菜单仍待验证。
- - [x] 系统指针取消/失焦/关闭记录最后系统坐标，不再使用标注光标导致远程指针释放时跳屏；真实 X11 回归包含失焦取消不跳屏断言。
- - [x] 键盘长按 repeat 事件转发为重复 keydown，普通键和编辑键可重复、修饰键不重复；真实 X11 观察到第二次 KeyPress，keyup 清理正常。
- - [x] 补齐系统横向滚轮：Linux X11 映射按钮 6/7 并用真实 xev button 7 验证；Windows 后端增加 HWHEEL 和纯换算测试；真实浏览器横向 wheel 断言通过。
- - [x] 本地会话结束时清空 system/inputToken 并拒绝迟到 sys 消息；输入或队列失败路径通知服务端 stop；完整回归通过。
- - [x] Android 滚轮按主方向选择竖直或横向滑动，纯 Java 映射测试与 APK 构建通过；真机手势仍待验证。
- - [x] Android 焦点可编辑节点支持单字符、空格、Backspace、Delete 和 API 30+ IME Enter，文字选区/Unicode/光标纯 Java 测试及 APK 构建通过；Ctrl/Alt/Meta 按住时不插入字符。真机焦点和输入法仍待验证。
- - [x] Android 焦点可编辑节点支持 ArrowLeft/ArrowRight 光标移动与选区折叠，代理对按一个字符处理；TextEdit 测试和完整回归通过，Home 仍为全局主页动作。
- - [x] 真实浏览器经本地桥连接独立远端 Hub，完成共享授权、令牌复验、真实 X11 点击/按键/文字与撤销停止验收。
- - [x] Windows EXE 改为单窗口客户端：启动页连接中继服务器，Wails 窗口内加载内嵌工作台，本地桥注入真实中继地址；设备页默认控制端并可切换「允许被控」；Chromium 入口测试和完整回归通过，Windows 实机待验。
- - [ ] 在 Windows 与 Android 真机验证鼠标、键盘、触控、焦点、输入法、多屏 DPI、释放与断线清理，完成跨机实际桌面操作验收。
- - [x] 仅完成本机独立工具入口的构建和模拟测试。它与 TapSkip 原生系统输入分离，不能作为 2.0 这一项通过。
-- [ ] **TS-06 · 最高优先** 将 PadRelay 1.x 升级为 TapSkip 2.0：以现网 PadRelay 中继和 Android 客户端为基础，新增 Windows 单 EXE PC 客户端。
- - [x] PC 控制端兼容层：Go 客户端调用 PadRelay `/api/login`、`/api/devices`，PC 页面显示同账号设备并能在同一窗口内嵌旧控制台；默认控制端。
- - [x] 未修改旧 PadRelay 服务端的隔离联测通过：登录旧服务、列出合成在线 Android 设备，见 `scripts/compat-padrelay-pc-client.mjs`。
- - [x] PC 被控端首版：设置页“允许被控”默认关闭；WebView2 选择屏幕后每约 450ms 发 JPEG 快照，Go 注册旧 `/ws/device`，接收 `touch/text/scroll2/key` 并映射到 TapSkip 原生输入；停止/退出清理输入。
- - [ ] PC 被控端实时视频：接入 H.264/WebRTC 或等价实时流，替换当前低帧率快照模式；旧控制端的逐场同意和设备在线体验需要实测。
- - [ ] PC 控制端原生 TapSkip 界面和逐场确认（当前先复用旧 Web 控制台）；Windows 真机 WebView2/iframe/Cookie/媒体验证。
-- [ ] **TS-05 · 优先** 原 PadRelay 设备兼容。基线为 1.3.30 的在用设备。
- - [x] 支持原 HTTP 和 WebSocket 设备清单格式、本地关联以及断线解除。导入清单不触发旧端唤醒、取图或会话建立。
- - [x] 隔离副本集成测试：旧 PadRelay 服务端接收合成旧设备 `/ws/device` 注册，可选导出器生成在线清单，TapSkip reader 读取只读目录成功；不修改现网、不包含远控。
- - [ ] 旧版客户端直接在线接入、既有账号互通、两台设备实测仍待完成。只有目录读取不等于能查看或操作旧设备。
-- [ ] **TS-01** 进行中。确定[首轮设备与网络](client-plan.md#ts-01-首轮组合)，在下表记录选择和依据。
- - [x] 完成 [PadRelay 与 TailRemote 对照](docs/architecture.md#参考实现与兼容边界)，列出待验证的兼容项。
- - [x] 恢复[九章原文](docs/2026-12-14-original-plan.md)，区分[原型与产品](client-plan.md#原型与产品的区别)。
- - [x] 已确定本地集成路径。两个独立浏览器上下文连接实际 Hub，另用两个独立桌面进程测标注往返。
- - [ ] 填齐[首轮决策表](#首轮决策表)中的物理设备及网络条件。
-- [ ] **TS-02** 已有[双入口与会话流程](client-plan.md#ts-02-双入口与会话状态)的本地实现。按 TS-01 的组合走查两个独立端点，记录异常退出和本机操作，定稿后附走查结果。
- - [x] M0 本地演练覆盖状态走查。2.0 经独立浏览器验证查看、申请标注、授予、绘制、文字、翻页、撤销、结束和换向。
- - [ ] 在 Windows 10/11 x64 真机验证 WebView2、系统缩放、输入法、切换焦点和关闭窗口。单列手机端系统确认、配对过期和共享状态同步。
-- [ ] **TS-03** [验收清单](client-plan.md#ts-03-原型与验收)的自动化部分已有结果，物理设备验收仍待完成。
- - [x] 开发侧完成 120 场 1080p H.264 回环首绘、5 轮断线重新确认、双向 60 次白板标注和停止后 60 秒媒体增量检查。
- - [ ] 实机验证双向画面、旋转与窗口缩放、真实网络、通知停止、资源与耗电。系统键鼠和触控操作缺口独立记录，白板操作不计入通过。
- - [ ] 既有 PadRelay 账号和设备兼容、Windows 双机实测、24 小时连续运行、产品性能指标逐项核对。
- - [ ] 据此复核 [2.0 待决事项](roadmap.md#下一步决策)。单列尚需补测的设备、账号与中继场景。
+- [ ] **T1 PC 被控端 H.264 实时画面**（替换约 450 ms 一张的 JPEG 快照）
+  - [ ] `internal/padrelay/host.go`：注册时按编码能力声明 `h264`、`h264-au`；发送二进制访问单元；处理 `start` / `stop` / `keyframe` / `quality` / `cmd snapshot`，并通过回调通知界面
+  - [ ] `cmd/desktop`：`PadRelayHostStart(w, h, h264)`、`PadRelayHostVideo(base64)`，用 Wails 事件 `padrelay:host` 推送观看状态与关键帧请求
+  - [ ] `cmd/desktop/ui`：WebCodecs `VideoEncoder`（`avc1.42E028`，annexb）；无人观看时不编码；按档位调整码率与帧率；编码器不可用时回退 JPEG
+  - [ ] 测试：Go 单测；`make compat` 断言被控端 H.264 经未修改的 PadRelay 送达控制通道（SPS/PPS/IDR）；界面测试覆盖 H.264 与回退
+- [ ] **T2 被控注册改用会话**：`/ws/device?s=<session>`，`Client` 不再在内存里保留密码；联测覆盖
+- [ ] **T3 被控连接状态与自动重连**：设备通道断开时通知界面；退避重连（1 s → 30 s），恢复后重新注册；释放输入
+- [ ] **T4 多显示器坐标**：触控坐标目前映射到整个虚拟桌面，而共享的可能只是其中一块屏幕。把归一化坐标映射到被选中显示器的范围（Go 侧枚举显示器，按采集尺寸和界面上报的信息匹配；无法确定时提示用户共享主屏）
+- [ ] **T5 每场本机确认**：收到 `start` 时弹出确认（显示控制端信息、超时自动拒绝）；拒绝或未确认前不编码、不执行输入。先调研能否通过 `event` 通知 PadRelay 控制台，不行就在 padrelay 仓库加最小改动，并保证旧控制台兼容
+- [ ] **T6 本机不出现在自己的可控列表**：被控中时，设备列表里本机标记为「本机」并禁用打开，避免画面无限嵌套
+- [ ] **T7 Windows 真机冒烟** 〔需用户〕：启动、登录、内嵌控制台（iframe / Cookie / JMuxer）、允许被控、getDisplayMedia、SendInput、DPI。按 [验收计划](docs/acceptance.md) A1、A3 记录
 
-## 首轮决策表
+## 待开始 · 2.0 收尾（P1）
 
-| TS-01 要确定的事项 | 建议起点 | 选择与依据 |
-| --- | --- | --- |
-| 主验电脑与手机 | 同一台 Windows 11 x64 和一部 Android 14+ 手机交换角色 | 待指定设备，记录系统、浏览器及 WebView 版本 |
-| 平板和旧机 | 一台 Android 平板和一台较旧 Android 手机 | 清单格式已模拟验证，真机结果待补 |
-| 网络 | 首轮在同一局域网，用独立测试环境 | 待确认实际网络与复验范围 |
-| 桌面验证顺序 | 从[原方案首选与对照项](docs/architecture.md#桌面选型)着手，固定同一控制页和测试画面 | 2.0 已构建 Wails 启动器、Vue 3 工作台与 Go Hub。Windows 实机待补 |
+- [ ] **T8 Android 端确认**：PadRelay 1.3.28 Android App 控制 `pc-*` 设备（触控板模式、键盘、导航键映射）〔需用户真机〕
+- [ ] **T9 EXE 元数据**：图标、版本号、产品名（Wails Windows 资源），关于页显示版本
+- [ ] **T10 CI**：GitHub Actions 跑 `make check`（检出 padrelay 仓库用于联测）
+- [ ] **T11 2.0 验收** 〔需用户〕：[验收计划](docs/acceptance.md) A1～A13 全部记录；24 小时连续运行
+- [ ] **T12 基线版本确认** 〔需用户〕：旧文档写的是 PadRelay 1.3.30（49），公开仓库是 1.3.28（47），确认现网版本以及两者的差异
+- [ ] **T13 发布准备** 〔需用户〕：代码签名、名称与商标核查、分发渠道
+
+## 规划 · 2.1 及以后（P2）
+
+- [ ] TapSkip 原生控制界面（替换内嵌旧控制台）：直接连 `/ws/control`、WebCodecs 解码、触控板 / 直触模式、快捷键栏
+- [ ] WebRTC 直连（PadRelay 已有 `rtc2` / `dc`）、EasyTier 私网优选、路径与延迟显示
+- [ ] 动态码率、1080p60、静止降帧
+- [ ] 双向剪贴板、文件拖放、Opus 系统音频、多屏切换
+- [ ] macOS / Linux 桌面端（2.2）、iPhone / iPad 浏览器体验与 PWA
+- [ ] 4K60、HEVC / AV1、虚拟显示器与平板扩展屏（3.0）
 
 ## 已完成
 
-- [x] **TS-00** 2026-12-14 确定英文名并建立独立项目。
-- [x] **M0** 2026-12-14 交付本地演练版 v0.1.0，离线单页、Windows x64 交叉构建和回归记录见[开发说明](docs/development.md)。
+- [x] **2026-12-14** 定名 TapSkip，建立独立项目
+- [x] **2026-12-15** 路线调整：2.0 以 PadRelay 1.x 为基础，新增 Windows PC 客户端
+- [x] PC 控制端：登录 PadRelay（`/api/login`、`/api/devices`）、设备列表、窗口内打开旧控制台、退出登录（`make test-ui`、`make compat`）
+- [x] PC 被控端首版：「允许被控」、getDisplayMedia、约 450 ms JPEG 快照、接收 `touch / text / scroll2 / key` 并执行系统输入，停止 / 断线时释放（`make compat`）
+- [x] Windows 原生输入：鼠标、竖直 / 横向滚轮、键盘（扩展键、长按重复）、Unicode 文本、释放；键码映射单测；X11 实测（`make test`、`make test-x11`）
+- [x] **2026-12-19** 开发环境：Go 1.24.13、Node 24、Chromium（Playwright 1.58.2）、Xvfb / xev / xdotool、JDK 17、Android SDK 34；`scripts/setup-dev.sh` 可以重复执行
+- [x] **2026-12-19** 项目整理：删除 M0、自建 Hub、Vue 工作台、Android 调试包和旧设备清单导入（存档在 tag `archive/pre-cleanup-2026-12-19`）；目录调整为 `cmd/desktop`、`internal/{padrelay,native}`、`tests/`；文档合并为 product / architecture / padrelay-protocol / development / acceptance；`make check` 全部通过
+- [x] **2026-12-19** 拉取 PadRelay 源码（`github.com/9904099/padrelay` 1.3.28）到 `../padrelay`，联测默认使用它
