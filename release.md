@@ -1,3 +1,4 @@
+- Release success · v2.0.0-beta.6 · 2026-12-28T13:39:53Z · https://github.com/9904099/tapskip/releases/tag/v2.0.0-beta.6 · https://github.com/9904099/tapskip/actions/runs/52306311573
 - Release success · v2.0.0-beta.4 · 2026-12-28T05:13:33Z · https://github.com/9904099/tapskip/releases/tag/v2.0.0-beta.4 · https://github.com/9904099/tapskip/actions/runs/52229183442
 - Release success · v2.0.0-beta.3 · 2026-12-19T09:39:16Z · https://github.com/9904099/tapskip/releases/tag/v2.0.0-beta.3 · https://github.com/9904099/tapskip/actions/runs/50471538156
 - Release success · v2.0.0-beta.2 · 2026-12-19T08:50:53Z · https://github.com/9904099/tapskip/releases/tag/v2.0.0-beta.2 · https://github.com/9904099/tapskip/actions/runs/50467106457
