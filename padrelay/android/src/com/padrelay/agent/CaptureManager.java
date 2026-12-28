@@ -242,9 +242,10 @@ public class CaptureManager {
         Root.run("pkill screenrecord");
         while (active) {
             Process p = null;
+            long startedAt = android.os.SystemClock.elapsedRealtime();
             try {
                 // screenrecord reads its bitrate once per process. Pick up the current preset on launch.
-                String cmd = "exec screenrecord --output-format=h264 --time-limit 150 --size "
+                String cmd = "exec screenrecord --output-format=h264 --time-limit 180 --size "
                         + rw + "x" + rh + " --bit-rate " + bitrate + " -";
                 p = Runtime.getRuntime().exec(new String[]{"su", "-c", cmd});
                 rootProc = p;
@@ -281,8 +282,8 @@ public class CaptureManager {
                 if (p != null) { try { p.destroy(); } catch (Exception ignored) {} }
                 rootProc = null;
             }
-            if (active) {
-                // 立刻退出说明命令不被支持/编码器起不来，退避一下避免刷屏耗电
+            if (active && android.os.SystemClock.elapsedRealtime() - startedAt < 3000) {
+                // 仅在进程异常秒退（<3s）时退避 400ms，正常 180s 到点轮转时零等待无缝衔接下一轮采集
                 try { Thread.sleep(400); } catch (InterruptedException e) { return; }
             }
         }

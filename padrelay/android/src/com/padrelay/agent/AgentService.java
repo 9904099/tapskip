@@ -790,8 +790,10 @@ public class AgentService extends Service {
                 }
                 case "quality": {
                     // 控制端切画质档位（流畅/均衡/高清）与分辨率上限，立刻生效并记住
+                    int prevBitrate = prefs.qualityBitrate();
                     String q = m.optString("level", "mid");
                     prefs.setQuality(q);
+                    int newBitrate = prefs.qualityBitrate();
                     int wantMax = m.optInt("max", 0);
                     boolean resize = false;
                     if (wantMax > 0 && wantMax != prefs.maxSize()) {
@@ -806,10 +808,14 @@ public class AgentService extends Service {
                             stopCapture();
                             startCapture();
                         } else {
-                            capture.setQuality(prefs.qualityBitrate(), prefs.qualityFps());
+                            capture.setQuality(newBitrate, prefs.qualityFps());
+                            // root screenrecord 仅在进程启动时读取 --bit-rate，码率变更时立即轮转使新档位生效
+                            if (capture.isRootMode() && capture.isRunning() && prevBitrate != newBitrate) {
+                                capture.requestKeyFrame();
+                            }
                         }
                     }
-                    Log.i(TAG, "quality -> " + q + " (" + prefs.qualityBitrate() + "bps)");
+                    Log.i(TAG, "quality -> " + q + " (" + newBitrate + "bps)");
                     break;
                 }
                 case "relay":

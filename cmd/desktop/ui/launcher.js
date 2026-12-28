@@ -419,14 +419,14 @@ function renderDevices(view) {
 }
 
 async function loadDeviceThumbnails(shown) {
-  if (thumbFetching || devicesView.hidden || !loggedIn) return
+  if (thumbFetching || devicesView.hidden || document.hidden || !loggedIn) return
   const api = window.go && window.go.main && window.go.main.Desktop
   if (!api || typeof api.PadRelaySnapshot !== 'function') return
   const now = Date.now()
   const queue = (shown || []).filter((d) => {
     if (!d.online || (localId && d.id === localId)) return false
     const c = thumbCache.get(d.id)
-    if (c && now - c.at < (c.url ? 12000 : 25000)) return false
+    if (c && now - c.at < (c.url ? 25000 : 35000)) return false
     return true
   })
   if (!queue.length) return
@@ -587,7 +587,9 @@ function evenSize(width, height, maxEdge) {
   }
 }
 
-function encoderConfig(width, height, level) {
+let resolvedHardwareAccel = 'no-preference'
+
+function encoderConfig(width, height, level, hw = resolvedHardwareAccel) {
   const q = QUALITY[level] || QUALITY.mid
   return {
     codec: H264_CODEC,
@@ -595,6 +597,7 @@ function encoderConfig(width, height, level) {
     height,
     bitrate: q.bitrate,
     framerate: q.fps,
+    hardwareAcceleration: hw,
     latencyMode: 'realtime',
     avc: { format: 'annexb' },
   }
@@ -602,12 +605,16 @@ function encoderConfig(width, height, level) {
 
 async function h264Supported(width, height) {
   if (typeof VideoEncoder === 'undefined' || typeof VideoFrame === 'undefined') return false
-  try {
-    const result = await VideoEncoder.isConfigSupported(encoderConfig(width, height, 'mid'))
-    return !!result.supported
-  } catch {
-    return false
+  for (const hw of ['prefer-hardware', 'no-preference']) {
+    try {
+      const result = await VideoEncoder.isConfigSupported(encoderConfig(width, height, 'mid', hw))
+      if (result && result.supported) {
+        resolvedHardwareAccel = hw
+        return true
+      }
+    } catch {}
   }
+  return false
 }
 
 function toBase64(bytes) {

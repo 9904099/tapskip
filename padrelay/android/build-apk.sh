@@ -55,8 +55,8 @@ OUT="$HERE/build"
 # 签名密钥放在 build/ 之外，避免每次重建都换签名导致 install -r 失败
 KSDIR="$HERE/.keystore"
 mkdir -p "$KSDIR"
-KS="$KSDIR/debug.keystore"
-KS_PASS_FILE="$KSDIR/keystore.pass"
+KS="${PADRELAY_KEYSTORE:-$KSDIR/debug.keystore}"
+KS_PASS_FILE="${PADRELAY_KEYSTORE_PASS_FILE:-$KSDIR/keystore.pass}"
 rm -rf "$OUT"
 mkdir -p "$OUT/classes" "$OUT/dex" "$OUT/gen"
 

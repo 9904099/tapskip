@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net"
 	"net/url"
 	"strings"
 	"sync"
@@ -127,7 +128,25 @@ func (c *Client) StartHost(ctx context.Context, options HostOptions) (*Host, err
 	u.Path, u.RawPath, u.Fragment = "/ws/device", "", ""
 	u.RawQuery = "s=" + url.QueryEscape(c.session)
 
-	dialer := websocket.Dialer{HandshakeTimeout: 10 * time.Second}
+	baseDialer := &net.Dialer{Timeout: 10 * time.Second, KeepAlive: 20 * time.Second}
+	dialer := websocket.Dialer{
+		HandshakeTimeout: 10 * time.Second,
+		WriteBufferSize:  64 * 1024,
+		ReadBufferSize:   64 * 1024,
+		NetDialContext: func(ctx context.Context, network, addr string) (net.Conn, error) {
+			nc, err := baseDialer.DialContext(ctx, network, addr)
+			if err != nil {
+				return nil, err
+			}
+			if tcp, ok := nc.(*net.TCPConn); ok {
+				_ = tcp.SetNoDelay(true)
+				_ = tcp.SetKeepAlive(true)
+				_ = tcp.SetReadBuffer(512 * 1024)
+				_ = tcp.SetWriteBuffer(512 * 1024)
+			}
+			return nc, nil
+		},
+	}
 	conn, response, err := dialer.DialContext(ctx, u.String(), nil)
 	if err != nil {
 		if response != nil {

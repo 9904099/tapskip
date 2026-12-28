@@ -7,9 +7,11 @@ import (
 )
 
 const (
-	maxQueuedVideoAge   = 250 * time.Millisecond
+	// 手持 Wi-Fi 漫游扫描常见 200~450ms 瞬时抖动，而 Android screenrecord 关键帧间隔长达 10s；
+	// 放宽至 1.5s / 128 帧可在内网抖动后几毫秒内排空积压，避免动辄丢弃整段 GOP 造成数秒卡顿。
+	maxQueuedVideoAge   = 1500 * time.Millisecond
 	maxQueuedVideoBytes = 4 << 20
-	maxQueuedVideoCount = 64
+	maxQueuedVideoCount = 128
 )
 
 var videoResetFrame = buildFrame(1, []byte(`{"t":"video-reset"}`))

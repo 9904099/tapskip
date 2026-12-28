@@ -44,7 +44,7 @@ public class WsClient {
     // 有界队列 + 丢弃最旧，避免网络卡住时视频帧无限堆积导致 OOM。
     private final ExecutorService writer = new ThreadPoolExecutor(
             1, 1, 0L, TimeUnit.MILLISECONDS,
-            new ArrayBlockingQueue<Runnable>(128),
+            new ArrayBlockingQueue<Runnable>(256),
             r -> {
                 Thread t = new Thread(r, "padrelay-ws-write");
                 t.setDaemon(true);
@@ -224,22 +224,40 @@ public class WsClient {
             if (out == null) throw new IOException("not connected");
             byte[] mask = new byte[4];
             rnd.nextBytes(mask);
-            ByteArrayOutputStream b = new ByteArrayOutputStream();
-            b.write(0x80 | op);
             int n = p.length;
-            if (n < 126) b.write(0x80 | n);
-            else if (n <= 65535) {
-                b.write(0x80 | 126);
-                b.write((n >> 8) & 0xFF);
-                b.write(n & 0xFF);
+            int hdrLen = (n < 126) ? 6 : (n <= 65535 ? 8 : 14);
+            byte[] frame = new byte[hdrLen + n];
+            int pos = 0;
+            frame[pos++] = (byte) (0x80 | op);
+            if (n < 126) {
+                frame[pos++] = (byte) (0x80 | n);
+            } else if (n <= 65535) {
+                frame[pos++] = (byte) (0x80 | 126);
+                frame[pos++] = (byte) ((n >> 8) & 0xFF);
+                frame[pos++] = (byte) (n & 0xFF);
             } else {
-                b.write(0x80 | 127);
+                frame[pos++] = (byte) (0x80 | 127);
                 long v = n;
-                for (int i = 7; i >= 0; i--) b.write((int) ((v >>> (8 * i)) & 0xFF));
+                for (int i = 7; i >= 0; i--) {
+                    frame[pos++] = (byte) ((v >>> (8 * i)) & 0xFF);
+                }
             }
-            b.write(mask);
-            for (int i = 0; i < n; i++) b.write(p[i] ^ mask[i % 4]);
-            out.write(b.toByteArray());
+            frame[pos++] = mask[0];
+            frame[pos++] = mask[1];
+            frame[pos++] = mask[2];
+            frame[pos++] = mask[3];
+            byte m0 = mask[0], m1 = mask[1], m2 = mask[2], m3 = mask[3];
+            int i = 0;
+            for (; i + 3 < n; i += 4) {
+                frame[pos + i] = (byte) (p[i] ^ m0);
+                frame[pos + i + 1] = (byte) (p[i + 1] ^ m1);
+                frame[pos + i + 2] = (byte) (p[i + 2] ^ m2);
+                frame[pos + i + 3] = (byte) (p[i + 3] ^ m3);
+            }
+            for (; i < n; i++) {
+                frame[pos + i] = (byte) (p[i] ^ mask[i & 3]);
+            }
+            out.write(frame);
             out.flush();
         }
     }

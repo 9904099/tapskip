@@ -1064,11 +1064,12 @@ html:not(.mobile):not(.embed).immersive .immersive-tab:hover span{display:inline
 
   var videoFrames=false, videoAttach=0, awaitingAttach=false;
   var muxReady=false, muxFps=0, hiFpsStreak=0, highFpsDevs={}, pendingVideo=[], pendingVideoBytes=0, firstPacketAt=0;
+  var lastFeedPerf=0, durCarry=0, videoConfirmed=false, lastTrimAt=0, minRtt=0;
   function targetMuxFps(){
     // MatePad 等 root 采集在滑动/动画期间每秒产生 60 帧完整图像；
-    // 若按 30fps 封装，每秒真实画面会被拉成 2 秒时间轴，导致每秒触发一次硬 seek 卡顿。
+    // 配合下方逐帧真实到达间隔 duration 封装，无论是 60fps 还是 VFR 25~60fps 波动均能 1:1 贴合真实时间轴。
     if(videoFrames && !isPcTarget() && (curCaps.indexOf('root') >= 0 || (current && highFpsDevs[current]))) return 60;
-    // Windows PC 被控端按 low=20 / mid=24 / high=30 帧率编码，JMuxer 帧率严格对齐可避免每秒断流欠载
+    // Windows PC 被控端按 low=20 / mid=24 / high=30 帧率编码，基准帧率严格对齐
     if(isPcTarget()) return quality==='high' ? 30 : (quality==='low' ? 20 : 24);
     return 30;
   }
@@ -1077,11 +1078,12 @@ html:not(.mobile):not(.embed).immersive .immersive-tab:hover span{display:inline
     if(mux && muxFps !== wantFps) resetMux(true);
     if(mux) return;
     muxFps = wantFps;
-    var hi = wantFps >= 60;
     var player=$('player');
+    // 关闭 JMuxer 内置 clearBuffer（其 kfCounter*fd 公式在 VFR 下会误裁切当前播放区且每 10s 同步阻塞 appendBuffer）
+    // 与内置 cancelDelay（end-0.001 会导致立刻断粮 waiting），统一由下方 250ms 平滑 PLL 与空闲态裁剪接管。
     var instance=new JMuxer({ node:player, mode:'video', flushingTime:0,
-      fps:wantFps, maxDelay:hi?Infinity:500, debug:false,
-      keepLastFrames:2, readFpsFromTrack:false,
+      fps:wantFps, maxDelay:Infinity, clearBuffer:false, debug:false,
+      readFpsFromTrack:false,
       onReady:function(){
         if(mux!==instance) return;
         muxReady=true;
@@ -1097,11 +1099,51 @@ html:not(.mobile):not(.embed).immersive .immersive-tab:hover span{display:inline
     try { instance.feed(input); }
     catch(e) { $('modeHint').textContent='视频封装失败，等待重连'; }
   }
+  function nextFrameDurationMs(){
+    var nominal = 1000 / (muxFps || 30);
+    var nowP = performance.now();
+    var rawDt;
+    // 首次收帧或静止画面 >90ms 后首帧：按基准帧间隔立即上屏，不把静止空闲时间打进下一帧 PTS 造成滞后
+    if(!lastFeedPerf || (nowP - lastFeedPerf) > 90){
+      rawDt = nominal;
+      durCarry = 0;
+    } else {
+      rawDt = nowP - lastFeedPerf;
+    }
+    lastFeedPerf = nowP;
+    // 亚毫秒余数累加器：解决 JMuxer Math.ceil(1000/60)=17ms 导致每秒固定漂移 +20ms（每 20s 必硬 seek 卡顿）
+    // 以及游戏 VFR 掉到 30~45fps 时固定 17ms 抽干缓冲区触发 waiting 冻结的问题；Wi-Fi 突发连包也能守恒还原真实耗时。
+    var target = rawDt + durCarry;
+    var ms = Math.max(2, Math.round(target));
+    durCarry = Math.max(-35, Math.min(35, target - ms));
+    return ms;
+  }
+  function trimVideoBuffer(){
+    if(!mux || !mux.bufferControllers || !mux.bufferControllers.video) return;
+    var now = Date.now();
+    if(now - lastTrimAt < 20000) return;
+    var bc = mux.bufferControllers.video;
+    var sb = bc && bc.sourceBuffer;
+    var v = $('player');
+    if(!sb || sb.updating || (bc.queue && bc.queue.length > 0) || !v || v.currentTime < 28) return;
+    try{
+      if(sb.buffered && sb.buffered.length > 0){
+        var start = sb.buffered.start(0);
+        var cut = v.currentTime - 16; // 保留最近 16s（完整覆盖 screenrecord 10s GOP），绝不触碰当前解码参考链
+        if(cut - start > 10){
+          lastTrimAt = now;
+          sb.remove(start, cut);
+        }
+      }
+    }catch(e){}
+  }
   function feedVideo(data){
     ensureMux();
-    var input={video:data,completeAccessUnit:videoFrames};
+    var input = videoFrames
+      ? { video:data, duration:nextFrameDurationMs(), completeAccessUnit:true }
+      : { video:data, completeAccessUnit:false };
     if(muxReady){ submitVideo(mux,input); return; }
-    if(pendingVideo.length>=64 || pendingVideoBytes+data.length>4*1024*1024){
+    if(pendingVideo.length>=180 || pendingVideoBytes+data.length>4*1024*1024){
       forceReconnect('视频缓冲未就绪');
       return;
     }
@@ -1109,7 +1151,8 @@ html:not(.mobile):not(.embed).immersive .immersive-tab:hover span{display:inline
   }
   function resetMux(keepPreview){
     if(!keepPreview) stopRootPreview();
-    lagTarget=0.15; lastStallAt=0;
+    lagTarget=0.10; lastStallAt=0;
+    lastFeedPerf=0; durCarry=0; videoConfirmed=false; lastTrimAt=Date.now();
     muxReady=false; muxFps=0; pendingVideo=[]; pendingVideoBytes=0;
     if(mux){ try{ mux.destroy(); }catch(e){} mux=null; }
     try{ $('player').src=''; $('player').load(); }catch(e){}
@@ -1791,7 +1834,10 @@ html:not(.mobile):not(.embed).immersive .immersive-tab:hover span{display:inline
         onRemoteFileEvent(m);
       }
       else if(m.t==='pong'){
-        if(m.ts) rtt=Date.now()-m.ts;   // 展示统一放到 monitor：延迟=网络 + 画面滞后=缓冲
+        if(m.ts){
+          rtt=Date.now()-m.ts;   // 展示统一放到 monitor：延迟=网络 + 画面滞后=缓冲
+          if(rtt>0 && (minRtt===0 || rtt<minRtt)) minRtt=rtt;
+        }
       }
       else if(m.t==='rtc'){
         if(!pc) return;
@@ -1801,7 +1847,8 @@ html:not(.mobile):not(.embed).immersive .immersive-tab:hover span{display:inline
         }
       }
       else if(m.t==='video-reset'){
-        if(videoFrames && !awaitingAttach && !snapMode && !rtcActive) resetMux(true);
+        // 首包握手时 mux 尚未喂过任何帧，无需销毁重建刚刚初始化中的 MediaSource
+        if(videoFrames && !awaitingAttach && !snapMode && !rtcActive && mux && (muxReady || pendingVideo.length > 0)) resetMux(true);
       }
       else if(m.t==='attached'){
         videoFrames=m.videoFrames===true; awaitingAttach=false;
@@ -2193,11 +2240,12 @@ html:not(.mobile):not(.embed).immersive .immersive-tab:hover span{display:inline
           }
           return;
         }
-        // 直触模式：缓冲 45ms 以消歧双指/三指手势，杜绝捏合或滚动前误触远端屏幕
+        // 直触模式：游戏直触（未放大本地视图）缩短至 22ms 提升技能/摇杆跟手度，其余保持 40ms 消歧双指手势
         gMode = 'pending1';
+        var disambigMs = (!isPcTarget() && viewZoom <= 1.01) ? 22 : 40;
         downTimer = setTimeout(function(){
           if(gMode === 'pending1' && pts[primaryId]) commitDirectDown(pts[primaryId]);
-        }, 45);
+        }, disambigMs);
       } else if(ids.length === 2){
         clearPendingDown(true);
         var a = pts[ids[0]], b = pts[ids[1]];
@@ -2306,7 +2354,7 @@ html:not(.mobile):not(.embed).immersive .immersive-tab:hover span{display:inline
         curX = c.x; curY = c.y;
         lastMove = c;
         if(moveTimer !== null) return;
-        var wait = 16 - (performance.now() - sentMoveAt);
+        var wait = 10 - (performance.now() - sentMoveAt);
         if(wait <= 0) flushDirectMove();
         else moveTimer = setTimeout(flushDirectMove, wait);
       }
@@ -3514,11 +3562,42 @@ html:not(.mobile):not(.embed).immersive .immersive-tab:hover span{display:inline
   window.addEventListener('online', function(){ forceReconnect('网络恢复'); });
 
   // 网络切换（Wi-Fi ↔ 移动数据、VPN 重连）时连接其实已经半死，主动重建。
+  // 注意：Android Chromium/Edge 的 Network Quality Estimator (NQE) 在视频码率波动时每 15~20s
+  // 就会刷新 downlink/rtt 并触发一次 connection.change！若不甄别物理网络类型与链路活跃度，
+  // 就会在内网打游戏时每 20s 自杀式断开正在收帧的健康 WebSocket，造成周期性黑屏/卡顿。
   try{
     if(navigator.connection && navigator.connection.addEventListener){
-      navigator.connection.addEventListener('change', function(){ forceReconnect('网络变化'); });
+      var lastNetType = navigator.connection.type || '';
+      navigator.connection.addEventListener('change', function(){
+        var curType = navigator.connection.type || '';
+        var typeChanged = !!(lastNetType && curType && curType !== lastNetType);
+        if(curType) lastNetType = curType;
+        if(typeChanged || !sock || sock.readyState!==1 || (Date.now()-lastRxAt) > 4000){
+          forceReconnect('网络变化');
+        }
+      });
     }
   }catch(e){}
+
+  // 250ms 高频柔和追帧锁相环（PLL）：避免旧版 1s 才检一次、动辄 1.6x 倍速抽干缓冲或 0.5s 硬 seek 冲刷硬件解码器
+  setInterval(function(){
+    if(!current || snapMode || rtcActive || wallOn) return;
+    try{
+      var v=$('player');
+      if(!v || v.paused || v.seeking || !v.buffered || !v.buffered.length) return;
+      var end = v.buffered.end(v.buffered.length - 1);
+      var lag = end - v.currentTime;
+      if(lag > 1.35){
+        v.currentTime = Math.max(0, end - lagTarget);
+        if(v.playbackRate !== 1) v.playbackRate = 1;
+      } else if(lag > lagTarget + 0.055){
+        var rate = Math.min(1.22, 1 + (lag - lagTarget) * 0.36);
+        if(Math.abs(v.playbackRate - rate) > 0.01) v.playbackRate = rate;
+      } else if(v.playbackRate !== 1){
+        v.playbackRate = 1;
+      }
+    }catch(e){}
+  }, 250);
 
   // 控制端心跳：链路上有 CDN（ESA）时，只有服务端单向下发不足以维持空闲连接；
   // 缩短到 5 秒也让下面的半开看门狗能更快判定链路是否还活着。
@@ -3559,29 +3638,23 @@ html:not(.mobile):not(.embed).immersive .immersive-tab:hover span{display:inline
       stx.textContent = parts.length ? parts.join(' · ') : '实时在线';
     }
     frames=0; bytes=0; lastStat=now;
-    // 低延迟播放：稳态目标 lagTarget≈0.15s（旧逻辑稳态停在 0.4s、最松到 1.2s，
-    // 是"画面慢半拍/延迟高"的主因）。先用播放速率追赶，偏差过大才硬 seek；
-    // waiting/stalled 自适应抬高目标（见 stallBump），避免弱网反复卡顿。
+    trimVideoBuffer();
     try{
       var v=$('player');
       if(!snapMode && !rtcActive && v && v.buffered && v.buffered.length && !v.paused){
         var end=v.buffered.end(v.buffered.length-1);
         var lag=end - v.currentTime;
         $('stRtt').textContent='延迟 '+(rtt>0?rtt+' ms':'—')+' · 画面滞后 '+Math.round(lag*1000)+' ms';
-        var seekLimit = muxFps >= 60 ? 0.65 : 0.5;
-        if(lag > seekLimit && !v.seeking){ v.currentTime = end - lagTarget; v.playbackRate=1; }
-        else if(lag > lagTarget+0.06){ v.playbackRate = Math.min(1.6, 1 + (lag-lagTarget)*0.85); }
-        else if(v.playbackRate !== 1){ v.playbackRate = 1; }
       }else if(!current || snapMode || rtcActive){
         $('stRtt').textContent='延迟 '+(rtt>0?rtt+' ms':'—');
       }
-      // 追帧期稳定 30 秒没有 waiting，就把目标逐步压回 0.12s
-      if(lagTarget>0.12 && now-lastStallAt>30000){ lagTarget=Math.max(0.12, lagTarget-0.04); lastStallAt=now; }
+      // 追帧期稳定 30 秒没有 waiting，就把目标逐步压回 0.09s
+      if(lagTarget>0.09 && now-lastStallAt>30000){ lagTarget=Math.max(0.09, lagTarget-0.03); lastStallAt=now; }
     }catch(e){}
-    // 自适应画质：延迟持续偏高就自动降一档（只降一次，避免来回抖）
-    if(current && rtt>0){
+    // 自适应画质：仅在真实跨公网高延迟（基线 minRtt>=60ms）且持续偏高时才自动降一档，内网绝不误降游戏画质
+    if(current && rtt>0 && (minRtt===0 || minRtt>=60)){
       if(rtt>450) rttBad++; else rttBad=0;
-      if(rttBad>=5 && !autoDowngraded && quality!=='low'){
+      if(rttBad>=6 && !autoDowngraded && quality!=='low'){
         autoDowngraded=true;
         applyQuality(quality==='high'?'mid':'low', true, {auto:true});
         toast('网络延迟偏高（'+rtt+' ms），已自动降到「'+QUALITY[quality].name+'」');
@@ -3626,7 +3699,10 @@ html:not(.mobile):not(.embed).immersive .immersive-tab:hover span{display:inline
       }
       if(v.paused){ try{ v.play(); }catch(e){} }
       var vReady = v.videoWidth>0 && v.readyState>=2;
-      var lum = brightestPixel();   // -1 = 取不到像素，不能作为「黑屏」证据
+      // 一旦本轮解码已确认出图（videoConfirmed），停止每秒对硬件解码 <video> 执行 drawImage+getImageData
+      // 同步 GPU->CPU 读回（glReadPixels 在移动端 60fps 下每秒会造成一次主线程与合成器阻塞掉帧）！
+      var lum = videoConfirmed ? 128 : brightestPixel();   // -1 = 取不到像素，不能作为「黑屏」证据
+      if(!videoConfirmed && lum >= 8 && totalFrames > 12) videoConfirmed = true;
       var black = lum>=0 && lum<8;
       if(black && totalFrames>10) blackStreak++; else blackStreak=0;
       // 只有两条硬证据才降级：① 画面连续 5 秒确实全黑；

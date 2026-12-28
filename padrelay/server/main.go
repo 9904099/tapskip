@@ -1000,6 +1000,13 @@ func ageStr(t time.Time) string {
 
 // decodeJPEG 用 ffmpeg 从一段 Annex-B H.264 里解出第一帧并缩到 480 宽。
 func decodeJPEG(h264 []byte) []byte {
+	if len(h264) == 0 {
+		return nil
+	}
+	// 追加 End-of-Sequence NAL (00 00 00 01 0a)，确保单帧 IDR 在 FFmpeg 8.x 下无需等待下一帧起始码即刻冲刷输出
+	in := make([]byte, 0, len(h264)+5)
+	in = append(in, h264...)
+	in = append(in, 0x00, 0x00, 0x00, 0x01, 0x0a)
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 	cmd := exec.CommandContext(ctx, "ffmpeg",
@@ -1007,7 +1014,7 @@ func decodeJPEG(h264 []byte) []byte {
 		"-f", "h264", "-i", "pipe:0",
 		"-frames:v", "1", "-vf", "scale=480:-2",
 		"-q:v", "5", "-f", "image2pipe", "-vcodec", "mjpeg", "pipe:1")
-	cmd.Stdin = bytes.NewReader(h264)
+	cmd.Stdin = bytes.NewReader(in)
 	var out, errb bytes.Buffer
 	cmd.Stdout, cmd.Stderr = &out, &errb
 	if err := cmd.Run(); err != nil {
@@ -1035,16 +1042,16 @@ func (h *Hub) snapshot(id string) ([]byte, time.Time) {
 		h.mu.Unlock()
 		return append([]byte(nil), b...), at
 	}
-	// 服务端生成结果缓存 1.5s，避免小程序 2s 轮询把 ffmpeg 打满
-	if len(d.genSnap) > 0 && time.Since(d.genAt) < 1500*time.Millisecond {
+	// 服务端生成结果缓存 6s，避免多端设备墙轮询频繁拉起 ffmpeg
+	if len(d.genSnap) > 0 && time.Since(d.genAt) < 6*time.Second {
 		b, at := d.genSnap, d.genAt
 		h.mu.Unlock()
 		return append([]byte(nil), b...), at
 	}
-	src := d.gop
-	if len(src) == 0 && d.accessUnits {
-		// 仅完整 AU 模式下 keyframe 才是可独立解码的整帧；root 16KiB 分块流只保留首片，不可直接喂 ffmpeg
-		src = d.keyframe
+	// acceptVideo 已将所有分片重组为完整 SPS+PPS+IDR 的 d.keyframe（几十 KB），优先解码单帧 IDR 而非数 MB 的整段 GOP
+	src := d.keyframe
+	if len(src) == 0 {
+		src = d.gop
 	}
 	keyAt := d.lastKey
 	if len(src) > 0 && !keyAt.IsZero() && keyAt.Equal(d.genFailKey) {
@@ -1080,13 +1087,10 @@ func (h *Hub) snapshot(id string) ([]byte, time.Time) {
 
 // snapshotFresh 给设备列表页用的「按需抓图」。
 //
-// 设备只有在被 attach（有人在看画面）时才跑 screenrecord，gop 是空的，
-// 所以缩略图没法靠服务端解码 H.264 得到。这里换一条路：直接让设备用
-// root screencap / 无障碍截图拍一张 JPEG 回传，服务端只做缓存和节流。
-//
-//   - 6s 内的缓存直接用，不打扰设备；
-//   - 同一设备最多每 6s 索要一次（多控制端同时开列表时不会把设备打爆）；
-//   - 最多等 wait 这么久，等不到就退回旧缓存 / 空（宁可显示旧图也别卡住请求）。
+// 设备只有在被 attach（有人在看画面）时才跑 screenrecord，空闲时 gop 是空的，
+// 所以空闲设备直接用 root screencap / 无障碍截图拍一张 JPEG 回传；
+// 但若当前设备正在被远控实时推流（例如正在打 60fps 游戏），绝不能下发 screencap 锁住
+// Android SurfaceFlinger 抢帧导致游戏周期性掉帧，此时直接复用服务端缓存的关键帧解码缩略图。
 func (h *Hub) snapshotFresh(ctx context.Context, key string, wait time.Duration) ([]byte, time.Time) {
 	const freshness = 6 * time.Second
 	h.mu.Lock()
@@ -1102,6 +1106,14 @@ func (h *Hub) snapshotFresh(ctx context.Context, key string, wait time.Duration)
 	}
 	old, oldAt := d.snap, d.snapAt
 	now := time.Now()
+	liveStreaming := h.watchedLocked(key) && now.Sub(d.lastAt) < 5*time.Second && (len(d.keyframe) > 0 || len(d.gop) > 0)
+	if liveStreaming {
+		h.mu.Unlock()
+		if b, at := h.snapshot(key); len(b) > 0 {
+			return b, at
+		}
+		return bytes.Clone(old), oldAt
+	}
 	online := d.conn != nil && now.Sub(d.seen) < 45*time.Second
 	if ctx.Err() == nil && wait > 0 && online && slices.Contains(d.Caps, "snapshot") && now.Sub(oldAt) >= freshness &&
 		now.Sub(d.snapAsk) >= freshness && d.conn.SendJSON(map[string]any{"t": "cmd", "c": "snapshot"}) == nil {
@@ -1446,7 +1458,8 @@ func (h *Hub) handleControl(w http.ResponseWriter, r *http.Request) {
 				h.detachViewerLocked(st, false)
 			}
 			fromGrace := !d.idleSince.IsZero()
-			warm := fromGrace || h.watchedLocked(key)
+			alreadyWatched := h.watchedLocked(key)
+			warm := fromGrace || alreadyWatched
 			d.idleSince = time.Time{}
 			if !warm {
 				d.resetVideo()
@@ -1458,9 +1471,9 @@ func (h *Hub) handleControl(w http.ResponseWriter, r *http.Request) {
 			c.video.reset()
 			st.device, st.awaitKey = key, false
 			q := initialQuality(m)
-			// The first viewer picks initial quality. A later viewer shouldn't restart capture.
+			// The first (or sole grace-reattaching) viewer picks initial quality. A second concurrent viewer shouldn't restart capture.
 			qualityQueued := q != nil
-			if !warm && q != nil {
+			if !alreadyWatched && q != nil {
 				qualityQueued = d.conn.SendJSON(q) == nil
 			}
 			_ = c.SendJSON(map[string]any{

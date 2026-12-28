@@ -193,4 +193,22 @@ func TestDeterministicDeviceSortAndJPEGDimensionMemo(t *testing.T) {
 	if snap, _ := h.snapshot(tabKey); !bytes.Equal(snap, buf.Bytes()) {
 		t.Fatal("snapshot() must fall back to cached JPEG when legacy root stream lacks a complete GOP")
 	}
+
+	// While a viewer is actively watching live video, background list polling (snapshotFresh / r=1)
+	// must NOT send {"t":"cmd","c":"snapshot"} (screencap -p) to interrupt the device's GPU compositor.
+	viewerConn := &WSConn{ctlQ: make(chan []byte, 2), done: make(chan struct{})}
+	liveDevConn := &WSConn{ctlQ: make(chan []byte, 4), done: make(chan struct{})}
+	h.mu.Lock()
+	h.controls = map[*WSConn]*controlState{viewerConn: {owner: "u", device: tabKey}}
+	h.devices[tabKey].conn = liveDevConn
+	h.devices[tabKey].Caps = []string{"h264", "touch", "snapshot", "root"}
+	h.devices[tabKey].lastAt = time.Now()
+	h.mu.Unlock()
+	snapDuringPlay, _ := h.snapshotFresh(context.Background(), tabKey, 200*time.Millisecond)
+	if len(liveDevConn.ctlQ) != 0 {
+		t.Fatalf("active live stream must never be interrupted by screencap command, got %d queued cmds", len(liveDevConn.ctlQ))
+	}
+	if !bytes.Equal(snapDuringPlay, buf.Bytes()) {
+		t.Fatal("snapshotFresh during active streaming must still serve fallback/decoded JPEG")
+	}
 }
