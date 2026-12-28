@@ -232,11 +232,20 @@ public class Updater {
 
     private static JSONObject getJson(String url) throws Exception {
         HttpURLConnection c = (HttpURLConnection) new URL(url).openConnection();
+        TlsCompat.configure(c);
         c.setConnectTimeout(8000);
         c.setReadTimeout(8000);
         c.setRequestProperty("Accept", "application/json");
         try {
             int status = c.getResponseCode();
+            if (status == 301 || status == 302 || status == 307 || status == 308) {
+                String loc = c.getHeaderField("Location");
+                if (loc != null && !loc.isEmpty()) {
+                    String next = new URL(new URL(url), loc).toString();
+                    c.disconnect();
+                    return getJson(next);
+                }
+            }
             if (status < 200 || status >= 300) {
                 throw new java.io.IOException("HTTP " + status);
             }
@@ -252,9 +261,19 @@ public class Updater {
         HttpURLConnection c = null;
         try {
             c = (HttpURLConnection) new URL(url).openConnection();
+            TlsCompat.configure(c);
             c.setConnectTimeout(10000);
             c.setReadTimeout(20000);
             int status = c.getResponseCode();
+            if (status == 301 || status == 302 || status == 307 || status == 308) {
+                String loc = c.getHeaderField("Location");
+                if (loc != null && !loc.isEmpty()) {
+                    String next = new URL(new URL(url), loc).toString();
+                    c.disconnect();
+                    c = null;
+                    return download(next, out, expected, r);
+                }
+            }
             if (status < 200 || status >= 300) {
                 throw new java.io.IOException("HTTP " + status);
             }

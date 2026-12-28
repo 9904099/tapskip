@@ -88,68 +88,8 @@ public class WsClient {
         String reason = "closed";
         try {
             URI u = new URI(url);
-            Log.i(TAG, "ws connecting url=" + url);
-            boolean tls = "wss".equalsIgnoreCase(u.getScheme());
-            int port = u.getPort() > 0 ? u.getPort() : (tls ? 443 : 80);
-            String host = u.getHost();
-            Socket s;
-            if (tls) {
-                SSLSocketFactory f = (SSLSocketFactory) SSLSocketFactory.getDefault();
-                SSLSocket ss = (SSLSocket) f.createSocket(host, port);
-                if (android.os.Build.VERSION.SDK_INT >= 24) {
-                    SSLParameters p = ss.getSSLParameters();
-                    p.setServerNames(Collections.singletonList(new SNIHostName(host)));
-                    ss.setSSLParameters(p);
-                }
-                ss.startHandshake();
-                s = ss;
-            } else {
-                s = new Socket();
-                s.connect(new InetSocketAddress(host, port), 8000);
-            }
-            s.setSoTimeout(45000);
-            // 低延迟三件套（scrcpy/QtScrcpy 的 tcp_nodelay/socket_buffer_size 同款）：
-            // 1) TCP_NODELAY 关掉 Nagle，触摸和视频小包立刻发出去，不再攒 40ms
-            // 2) keepalive 让半死连接能被内核探测掉
-            // 3) 放大收发缓冲，弱网下减少队头阻塞导致的卡顿
-            try {
-                s.setTcpNoDelay(true);
-                s.setKeepAlive(true);
-                s.setReceiveBufferSize(512 * 1024);
-                s.setSendBufferSize(512 * 1024);
-            } catch (Exception ignored) {}
-            socket = s;
-            in = s.getInputStream();
-            out = s.getOutputStream();
-
-            String path = u.getRawPath();
-            if (u.getRawQuery() != null) path += "?" + u.getRawQuery();
-            byte[] kb = new byte[16];
-            rnd.nextBytes(kb);
-            String key = Base64.encodeToString(kb, Base64.NO_WRAP);
-            String req = "GET " + path + " HTTP/1.1\r\n"
-                    + "Host: " + host + ":" + port + "\r\n"
-                    + "Upgrade: websocket\r\nConnection: Upgrade\r\n"
-                    + "Sec-WebSocket-Key: " + key + "\r\n"
-                    + "Sec-WebSocket-Version: 13\r\n\r\n";
-            out.write(req.getBytes(StandardCharsets.UTF_8));
-            out.flush();
-            Log.i(TAG, "ws tcp connected, handshake sent host=" + host + ":" + port + " path=" + path);
-
-            ByteArrayOutputStream hb = new ByteArrayOutputStream();
-            int c;
-            while ((c = in.read()) >= 0) {
-                hb.write(c);
-                byte[] a = hb.toByteArray();
-                int n = a.length;
-                if (n >= 4 && a[n - 4] == '\r' && a[n - 3] == '\n'
-                        && a[n - 2] == '\r' && a[n - 1] == '\n') break;
-                if (n > 8192) throw new IOException("handshake too large");
-            }
-            String head = new String(hb.toByteArray(), StandardCharsets.UTF_8);
-            Log.i(TAG, "ws handshake response=" + head.split("\r\n")[0]);
-            if (!head.startsWith("HTTP/1.1 101")) {
-                throw new IOException("upgrade rejected: " + head.split("\r\n")[0]);
+            if (!openAndHandshake(u, true)) {
+                throw new IOException("upgrade handshake did not complete");
             }
             running = true;
             lastRxAt = System.currentTimeMillis();
@@ -168,6 +108,96 @@ public class WsClient {
             socket = null;
             listener.onClosed(reason);
         }
+    }
+
+    private boolean openAndHandshake(URI u, boolean allowUpgradeRedirect) throws Exception {
+        Log.i(TAG, "ws connecting url=" + u);
+        boolean tls = "wss".equalsIgnoreCase(u.getScheme()) || "https".equalsIgnoreCase(u.getScheme());
+        int port = u.getPort() > 0 ? u.getPort() : (tls ? 443 : 80);
+        String host = u.getHost();
+        Socket s;
+        if (tls) {
+            s = TlsCompat.connectSocket(host, port, 8000);
+        } else {
+            s = new Socket();
+            s.connect(new InetSocketAddress(host, port), 8000);
+        }
+        s.setSoTimeout(45000);
+        // 低延迟三件套（scrcpy/QtScrcpy 的 tcp_nodelay/socket_buffer_size 同款）：
+        // 1) TCP_NODELAY 关掉 Nagle，触摸和视频小包立刻发出去，不再攒 40ms
+        // 2) keepalive 让半死连接能被内核探测掉
+        // 3) 放大收发缓冲，弱网下减少队头阻塞导致的卡顿
+        try {
+            s.setTcpNoDelay(true);
+            s.setKeepAlive(true);
+            s.setReceiveBufferSize(512 * 1024);
+            s.setSendBufferSize(512 * 1024);
+        } catch (Exception ignored) {}
+        socket = s;
+        in = s.getInputStream();
+        out = s.getOutputStream();
+
+        String path = u.getRawPath();
+        if (path == null || path.isEmpty()) path = "/";
+        if (u.getRawQuery() != null) path += "?" + u.getRawQuery();
+        String hostHdr = (tls ? port == 443 : port == 80) ? host : (host + ":" + port);
+        byte[] kb = new byte[16];
+        rnd.nextBytes(kb);
+        String key = Base64.encodeToString(kb, Base64.NO_WRAP);
+        String req = "GET " + path + " HTTP/1.1\r\n"
+                + "Host: " + hostHdr + "\r\n"
+                + "Upgrade: websocket\r\nConnection: Upgrade\r\n"
+                + "Sec-WebSocket-Key: " + key + "\r\n"
+                + "Sec-WebSocket-Version: 13\r\n\r\n";
+        out.write(req.getBytes(StandardCharsets.UTF_8));
+        out.flush();
+        Log.i(TAG, "ws tcp connected, handshake sent host=" + hostHdr + " path=" + path);
+
+        ByteArrayOutputStream hb = new ByteArrayOutputStream();
+        int c;
+        while ((c = in.read()) >= 0) {
+            hb.write(c);
+            byte[] a = hb.toByteArray();
+            int n = a.length;
+            if (n >= 4 && a[n - 4] == '\r' && a[n - 3] == '\n'
+                    && a[n - 2] == '\r' && a[n - 1] == '\n') break;
+            if (n > 8192) throw new IOException("handshake too large");
+        }
+        String head = new String(hb.toByteArray(), StandardCharsets.UTF_8);
+        String[] lines = head.split("\r\n");
+        String statusLine = lines.length > 0 ? lines[0] : "";
+        Log.i(TAG, "ws handshake response=" + statusLine);
+        if (!statusLine.startsWith("HTTP/1.1 101")) {
+            if (allowUpgradeRedirect && !tls && (statusLine.startsWith("HTTP/1.1 301")
+                    || statusLine.startsWith("HTTP/1.1 302")
+                    || statusLine.startsWith("HTTP/1.1 307")
+                    || statusLine.startsWith("HTTP/1.1 308"))) {
+                URI nextUri = resolveWsRedirect(u, lines);
+                try { s.close(); } catch (IOException ignored) {}
+                socket = null;
+                Log.i(TAG, "ws following redirect -> " + nextUri);
+                return openAndHandshake(nextUri, false);
+            }
+            throw new IOException("upgrade rejected: " + statusLine);
+        }
+        return true;
+    }
+
+    private static URI resolveWsRedirect(URI orig, String[] headerLines) throws Exception {
+        for (String line : headerLines) {
+            if (line.regionMatches(true, 0, "Location:", 0, 9)) {
+                String loc = line.substring(9).trim();
+                if (!loc.isEmpty()) {
+                    URI target = orig.resolve(loc);
+                    String sch = target.getScheme();
+                    if ("https".equalsIgnoreCase(sch)) sch = "wss";
+                    else if ("http".equalsIgnoreCase(sch)) sch = "ws";
+                    return new URI(sch, target.getUserInfo(), target.getHost(), target.getPort(),
+                            target.getPath(), target.getQuery(), null);
+                }
+            }
+        }
+        return new URI("wss", orig.getUserInfo(), orig.getHost(), -1, orig.getPath(), orig.getQuery(), null);
     }
 
     private void readLoop() throws IOException {

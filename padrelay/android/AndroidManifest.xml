@@ -1,8 +1,8 @@
 <?xml version="1.0" encoding="utf-8"?>
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
     package="com.padrelay.agent"
-    android:versionCode="51"
-    android:versionName="2.0.0-beta.4">
+    android:versionCode="53"
+    android:versionName="2.0.0-beta.6">
 
     <!-- minSdk23：Redmi Note 4 (nikel / MT6797) 是 Android 6.0，root 主路径不需要
          MediaProjection 授权；API26+ 的调用一律在 Java 里按 SDK_INT 分支降级。 -->

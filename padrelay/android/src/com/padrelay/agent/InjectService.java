@@ -218,10 +218,19 @@ public class InjectService extends AccessibilityService {
             case "recents": case "alt+tab":
                 performGlobalAction(GLOBAL_ACTION_RECENTS);
                 break;
-            case "power":
-                if (Root.available()) Root.run("input keyevent 26");
-                else wakeScreen();
+            case "power": {
+                if (Root.available()) {
+                    Root.run("input keyevent 26");
+                } else {
+                    PowerManager pm = (PowerManager) getSystemService(Context.POWER_SERVICE);
+                    if (pm != null && pm.isInteractive() && Build.VERSION.SDK_INT >= 28) {
+                        performGlobalAction(GLOBAL_ACTION_LOCK_SCREEN);
+                    } else {
+                        wakeScreen();
+                    }
+                }
                 break;
+            }
             case "space":
                 insertIntoFocused(" ");
                 break;

@@ -314,7 +314,7 @@ try {
     const dockLabels = await mPage.evaluate(() =>
       Array.from(document.querySelectorAll('.dock button span')).map((s) => s.textContent.trim())
     )
-    assert.deepEqual(dockLabels.slice(0, 3), ['返回', '主页', '多任务'], `phone 3 nav keys must lead dock: ${JSON.stringify(dockLabels)}`)
+    assert.deepEqual(dockLabels.slice(0, 4), ['返回', '主页', '多任务', '电源'], `phone nav + power keys must lead dock: ${JSON.stringify(dockLabels)}`)
 
     const mLayout3 = await mPage.evaluate(() => {
       const wall = document.getElementById('devWall').getBoundingClientRect()
@@ -366,6 +366,26 @@ try {
       `portrait phone card must never morph dimensions when portrait count changes: before=${JSON.stringify(miBefore)} after=${JSON.stringify(pairBoxes)}`)
     assert(Math.abs(pairBoxes.aTop - pairBoxes.bTop) <= 1 && Math.abs(pairBoxes.aH - pairBoxes.bH) <= 1,
       `paired portrait phones must sit side-by-side with identical height: ${JSON.stringify(pairBoxes)}`)
+
+    // Constrained mobile browser viewport (e.g. 384x655 with bottom browser address bar + dock):
+    // 3 rows of cards must dynamically adapt height to fit without overlapping or clipping.
+    await mPage.setViewportSize({ width: 384, height: 655 })
+    await mPage.waitForTimeout(100)
+    const fitCheck = await mPage.evaluate(() => {
+      const w = document.getElementById('devWall')
+      const wr = w.getBoundingClientRect()
+      const rects = Array.from(w.querySelectorAll('.wcard')).map((c) => {
+        const r = c.getBoundingClientRect()
+        return { id: c.getAttribute('data-id'), top: r.top, bottom: r.bottom, left: r.left, height: r.height }
+      })
+      return { wallTop: wr.top, wallBottom: wr.bottom, clientH: w.clientHeight, scrollH: w.scrollHeight, rects }
+    })
+    assert(fitCheck.rects[1].top >= fitCheck.rects[0].bottom + 8,
+      `row 2 must never overlap row 1: ${JSON.stringify(fitCheck)}`)
+    assert(fitCheck.rects[2].top >= fitCheck.rects[1].bottom + 8,
+      `row 3 must never overlap row 2: ${JSON.stringify(fitCheck)}`)
+    assert(fitCheck.scrollH <= fitCheck.clientH + 2 && fitCheck.rects[2].bottom <= fitCheck.wallBottom,
+      `3-row wall must self-adapt to fit mobile browser viewport without clipping: ${JSON.stringify(fitCheck)}`)
 
     assert.deepEqual(mErrors, [])
     await mCtx.close()

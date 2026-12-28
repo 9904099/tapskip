@@ -889,9 +889,11 @@ public class AgentService extends Service {
 
     private void dispatchKey(final String k) {
         if (k == null || k.isEmpty()) return;
+        // power 是亮屏/息屏切换键：息屏时不能先 ensureAwake() 再发 KEYCODE_POWER，否则刚唤醒 180ms 又被立刻按灭。
+        final boolean isPower = "power".equalsIgnoreCase(k.trim());
         if (Root.available()) {
             inputExec.execute(() -> {
-                ensureAwake();
+                if (!isPower) ensureAwake();
                 if (!RootInput.key(k)) {
                     handler.post(() -> {
                         InjectService i = InjectService.get();
@@ -900,7 +902,7 @@ public class AgentService extends Service {
                 }
             });
         } else {
-            ensureAwake();
+            if (!isPower) ensureAwake();
             InjectService i = InjectService.get();
             if (i != null) i.key(k);
         }

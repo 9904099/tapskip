@@ -50,9 +50,14 @@ public final class Http {
     }
 
     private static Result once(String url, String method, String json) {
+        return onceFollow(url, method, json, 2);
+    }
+
+    private static Result onceFollow(String url, String method, String json, int redirectsLeft) {
         HttpURLConnection c = null;
         try {
             c = open(url, method, 5000, 8000);
+            c.setInstanceFollowRedirects(false);
             if (json != null) {
                 c.setDoOutput(true);
                 c.setRequestProperty("Content-Type", "application/json; charset=utf-8");
@@ -61,6 +66,15 @@ public final class Http {
                 }
             }
             int code = c.getResponseCode();
+            if (redirectsLeft > 0 && (code == 301 || code == 302 || code == 307 || code == 308)) {
+                String loc = c.getHeaderField("Location");
+                if (loc != null && !loc.isEmpty()) {
+                    String nextUrl = new URL(new URL(url), loc).toString();
+                    c.disconnect();
+                    c = null;
+                    return onceFollow(nextUrl, method, json, redirectsLeft - 1);
+                }
+            }
             InputStream in = code >= 400 ? c.getErrorStream() : c.getInputStream();
             String body = in == null ? "" : new String(readBody(in), StandardCharsets.UTF_8);
             return new Result(code, body);
@@ -73,6 +87,7 @@ public final class Http {
 
     private static HttpURLConnection open(String url, String method, int connectMs, int readMs) throws IOException {
         HttpURLConnection c = (HttpURLConnection) new URL(url).openConnection();
+        TlsCompat.configure(c);
         c.setRequestMethod(method);
         c.setConnectTimeout(connectMs);
         c.setReadTimeout(readMs);

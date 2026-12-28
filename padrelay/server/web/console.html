@@ -100,8 +100,8 @@ video,#snapImg{max-width:100%;max-height:100%;background:#000;touch-action:none;
    只有列表可见时才轮询，进画面后立刻停掉，不给设备增加常驻开销。 */
 .wall{position:absolute;inset:0;display:none;overflow-y:auto;overflow-x:hidden;
   padding:16px;background:var(--bg0);-webkit-overflow-scrolling:touch}
-.wall.on{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));grid-auto-flow:row dense;
-  gap:12px;align-content:start;justify-items:stretch}
+.wall.on{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));grid-auto-rows:max-content;grid-auto-flow:row dense;
+  gap:12px;align-content:start;align-items:start;justify-items:stretch}
 @media (max-width:319px){.wall.on{grid-template-columns:1fr}}
 .wall .empty{grid-column:1/-1;padding-top:16vh}
 .wcard{position:relative;width:100%;max-width:none;aspect-ratio:9/15.2;border-radius:14px;
@@ -117,7 +117,8 @@ video,#snapImg{max-width:100%;max-height:100%;background:#000;touch-action:none;
 .wcard.active{border-color:var(--acc);box-shadow:0 0 0 1px var(--acc)}
 .wcard img{width:100%;height:100%;object-fit:contain;display:block;background:transparent}
 .wcard.land img{object-fit:cover}
-.wcard.none img{visibility:hidden}
+.wcard.none img,
+.wcard.asleep img{visibility:hidden}
 .wcard .wph,
 .wcard .wsleep{position:absolute;inset:0;display:none;flex-direction:column;align-items:center;
   justify-content:center;gap:8px;color:#627894;font-size:11.5px;pointer-events:none;
@@ -206,11 +207,21 @@ html.mobile .toolbar .spacer{display:none}
 html.mobile .toolbar .btn{padding:11px 6px;font-size:13px;text-align:center}
 /* 画面铺满整屏（含刘海/手势区），与底部 dock 严丝合缝对齐 */
 html.mobile .stage{position:absolute;inset:0 0 calc(56px + env(safe-area-inset-bottom));flex:none;background:#000}
-/* 手机端设备墙：两列对称 Bento 网格，横屏/电脑卡片通栏，避免高度差留黑洞 */
-html.mobile .wall{padding:calc(12px + env(safe-area-inset-top)) 12px 20px}
-html.mobile .wall.on{grid-template-columns:repeat(2,minmax(0,1fr));gap:11px}
+/* 手机端设备墙：两列对称 Bento 网格 + 按可用屏幕高度与行数自适应行高，杜绝卡片重叠与截断 */
+html.mobile .wall{padding:calc(10px + env(safe-area-inset-top)) 12px 12px}
+html.mobile .wall.on{grid-template-columns:repeat(2,minmax(0,1fr));grid-auto-rows:max-content;align-items:start;gap:11px}
 html.mobile .wcard{border-radius:13px}
+html.mobile:not(.landscape) .wcard{height:var(--m-port-h,auto);aspect-ratio:var(--m-port-ar,9/14.2)}
+html.mobile:not(.landscape) .wcard.land{height:var(--m-land-h,auto);aspect-ratio:var(--m-land-ar,16/9)}
+html.mobile:not(.landscape) .wcard.only-one{height:var(--m-port-h,auto);aspect-ratio:var(--m-port-ar,9/14.8)}
 html.mobile .wbar{padding:18px 10px 8px;font-size:12px}
+html.mobile:not(.landscape) .wcard:not(.land) .wbar{flex-direction:column;align-items:flex-start;gap:3px;padding:20px 9px 7px}
+html.mobile:not(.landscape) .wcard:not(.land) .wnm{width:100%;font-size:12px;line-height:1.25}
+html.mobile:not(.landscape) .wcard:not(.land) .wsub{font-size:10px;line-height:14px;padding:1px 5px}
+html.mobile:not(.landscape) .wcard .wsleep,
+html.mobile:not(.landscape) .wcard .wph{gap:6px;font-size:11px}
+html.mobile:not(.landscape) .wph .wpico,
+html.mobile:not(.landscape) .wsleep .wpico{width:24px;height:38px}
 html.mobile video,
 html.mobile #snapImg{width:100%;height:100%;max-width:none;max-height:none;object-fit:contain}
 /* 铺满：按长边裁切，横屏时画面能吃掉整块屏幕（触控坐标同步按裁切反算） */
@@ -233,8 +244,8 @@ html.mobile .dock{display:flex;position:fixed;left:0;right:0;bottom:0;z-index:14
   background:linear-gradient(0deg,rgba(7,10,16,.96),rgba(10,15,23,.86));
   -webkit-backdrop-filter:blur(14px);backdrop-filter:blur(14px);
   border-top:1px solid rgba(148,179,224,.12);align-items:stretch;pointer-events:none}
-html.mobile .dock button{pointer-events:auto;flex:1;background:none;border:0;color:var(--tx2);cursor:pointer;border-radius:10px;
-  display:flex;flex-direction:column;align-items:center;justify-content:center;gap:4px;font-size:11px;padding:0 2px}
+html.mobile .dock button{pointer-events:auto;flex:1;min-width:0;background:none;border:0;color:var(--tx2);cursor:pointer;border-radius:10px;
+  display:flex;flex-direction:column;align-items:center;justify-content:center;gap:4px;font-size:10.5px;white-space:nowrap;padding:0 1px}
 html.mobile .dock button:active{background:var(--bg2);color:var(--tx)}
 html.mobile .dock button i{font-style:normal;font-size:17px;line-height:1;height:19px;display:inline-flex;align-items:center;justify-content:center}
 html.mobile .dock button.on{color:var(--acc)}
@@ -260,7 +271,7 @@ html.mobile.landscape .rotate-tip{display:none!important}
 html.mobile.landscape .wrap{position:fixed;inset:0;height:auto}
 html.mobile.landscape .dock{height:calc(48px + env(safe-area-inset-bottom))}
 html.mobile.landscape .stage{position:absolute;inset:0 0 calc(48px + env(safe-area-inset-bottom));flex:none;background:#000}
-html.mobile.landscape .wall.on{grid-template-columns:repeat(auto-fill,minmax(164px,1fr));grid-auto-rows:198px;grid-auto-flow:row dense;gap:12px}
+html.mobile.landscape .wall.on{grid-template-columns:repeat(auto-fill,minmax(164px,1fr));grid-auto-rows:198px;align-items:stretch;grid-auto-flow:row dense;gap:12px}
 html.mobile.landscape .wcard,
 html.mobile.landscape .wcard.only-one{grid-column:span 1;aspect-ratio:auto;height:100%;max-width:none;justify-self:stretch}
 html.mobile.landscape .wcard.land{grid-column:span 2;aspect-ratio:auto;height:100%;max-width:none}
@@ -404,7 +415,7 @@ html:not(.mobile) .wall.on{
 @media (min-width:680px){
   html:not(.mobile) .wall.on{
     grid-template-columns:repeat(auto-fill,minmax(194px,1fr));
-    grid-auto-rows:266px;grid-auto-flow:row dense;gap:18px;
+    grid-auto-rows:266px;align-items:stretch;grid-auto-flow:row dense;gap:18px;
   }
   html:not(.mobile) .wcard,
   html:not(.mobile) .wcard.only-one{
@@ -558,6 +569,24 @@ html:not(.mobile):not(.embed).immersive .immersive-tab:hover{
 }
 html:not(.mobile):not(.embed).immersive .immersive-tab:hover span{display:inline}
 
+/* Android 6.0 / WebView 57 兼容兜底（不支持 CSS inset / env() / aspect-ratio） */
+@supports not (inset:0){
+  .stage.root-preview.playing video,.stall,.wall,.wcard .wph,.wcard .wsleep,.gate,html.mobile .wrap,html.mobile .scrim,html.mobile.landscape .wrap{top:0;right:0;bottom:0;left:0}
+  html.mobile .stage{top:0;right:0;bottom:56px;left:0}
+  html.mobile.landscape .stage{top:0;right:0;bottom:48px;left:0}
+  html.mobile .dock{height:56px}
+  html.mobile.landscape .dock{height:48px}
+  html.mobile .wall{padding:12px 12px 20px}
+  html.mobile .toolbar{padding:12px}
+  html.mobile .vkbd{bottom:56px}
+  html.mobile.landscape .vkbd{bottom:48px}
+  .mp-area::before{top:12px;right:12px;bottom:12px;left:12px}
+  .drop-overlay{top:8px;right:8px;bottom:8px;left:8px}
+}
+@supports not (aspect-ratio:1/1){
+  .wcard{height:256px}
+  .wcard.land{height:192px}
+}
 </style>
 </head>
 <body>
@@ -591,7 +620,7 @@ html:not(.mobile):not(.embed).immersive .immersive-tab:hover span{display:inline
         <button class="btn" data-key="back">返回</button>
         <button class="btn" data-key="home">主页</button>
         <button class="btn" data-key="recents">多任务</button>
-        <button class="btn" data-key="power">唤醒</button>
+        <button class="btn" data-key="power" title="电源键（息屏锁屏 / 亮屏唤醒）">电源</button>
       </div>
       <div class="tgrp" aria-label="交互控制">
         <button class="btn" id="btnMousePad" title="打开悬浮鼠标操作盘与触控板模式"><svg class="ico-svg" viewBox="0 0 24 24"><rect x="7" y="3" width="10" height="18" rx="5"/><path d="M12 7v4"/></svg>鼠标盘</button>
@@ -733,7 +762,7 @@ html:not(.mobile):not(.embed).immersive .immersive-tab:hover span{display:inline
           <button type="button" class="vk-k fn" data-vkey="back">↩ 返回</button>
           <button type="button" class="vk-k fn" data-vkey="home">◉ 主页/Win</button>
           <button type="button" class="vk-k fn" data-vkey="recents">▤ 多任务</button>
-          <button type="button" class="vk-k fn" data-vkey="power">⏻ 唤醒</button>
+          <button type="button" class="vk-k fn" data-vkey="power">⏻ 电源</button>
           <button type="button" class="vk-k fn" data-vkey="vol_down">🔉 音量-</button>
           <button type="button" class="vk-k fn" data-vkey="vol_up">🔊 音量+</button>
           <button type="button" class="vk-k fn" id="vkRemoteZoomOut">远端缩小－</button>
@@ -751,6 +780,7 @@ html:not(.mobile):not(.embed).immersive .immersive-tab:hover span{display:inline
       <button type="button" data-key="back" aria-label="返回"><i><svg class="ico-svg" viewBox="0 0 24 24"><path d="M9 14 4 9l5-5"/><path d="M4 9h10.5a5.5 5.5 0 0 1 0 11H11"/></svg></i><span>返回</span></button>
       <button type="button" data-key="home" aria-label="主页"><i><svg class="ico-svg" viewBox="0 0 24 24"><circle cx="12" cy="12" r="7.5"/><circle cx="12" cy="12" r="2.8"/></svg></i><span>主页</span></button>
       <button type="button" data-key="recents" aria-label="多任务"><i><svg class="ico-svg" viewBox="0 0 24 24"><rect x="5" y="5" width="14" height="14" rx="3"/></svg></i><span>多任务</span></button>
+      <button type="button" data-key="power" aria-label="电源"><i><svg class="ico-svg" viewBox="0 0 24 24"><path d="M12 3v9"/><path d="M18.36 6.64a9 9 0 1 1-12.73 0"/></svg></i><span>电源</span></button>
       <button type="button" id="btnDockKbd" aria-label="键盘"><i><svg class="ico-svg" viewBox="0 0 24 24"><rect x="2" y="5" width="20" height="14" rx="2"/><path d="M6 9h.01M10 9h.01M14 9h.01M18 9h.01M6 13h.01M18 13h.01M8 16h8"/></svg></i><span>键盘</span></button>
       <button type="button" id="btnDockDev" aria-label="设备"><i><svg class="ico-svg" viewBox="0 0 24 24"><rect x="3" y="4" width="8" height="7" rx="1.8"/><rect x="13" y="4" width="8" height="7" rx="1.8"/><rect x="3" y="13" width="8" height="7" rx="1.8"/><rect x="13" y="13" width="8" height="7" rx="1.8"/></svg></i><span>设备</span></button>
       <button type="button" id="btnMore" aria-label="更多"><i><svg class="ico-svg" viewBox="0 0 24 24"><circle cx="5" cy="12" r="1.6" fill="currentColor" stroke="none"/><circle cx="12" cy="12" r="1.6" fill="currentColor" stroke="none"/><circle cx="19" cy="12" r="1.6" fill="currentColor" stroke="none"/></svg></i><span>更多</span></button>
@@ -1621,7 +1651,85 @@ html:not(.mobile):not(.embed).immersive .immersive-tab:hover span{display:inline
     for(var goneId in existing){
       if(Object.prototype.hasOwnProperty.call(existing, goneId)) existing[goneId].remove();
     }
+    fitMobileWall();
     loadThumbs();
+  }
+
+  // 移动端竖屏设备墙自适应高度：根据当前可见视口高度与横/竖屏设备行数动态分配卡片高度，
+  // 让常见 1~4 台设备一屏均衡完整呈现、不重叠不截断；设备更多时保持舒适下限平滑滚动。
+  function fitMobileWall(){
+    var w = $('devWall');
+    if(!w) return;
+    var root = document.documentElement;
+    var clearVars = function(){
+      w.style.removeProperty('--m-land-h');
+      w.style.removeProperty('--m-land-ar');
+      w.style.removeProperty('--m-port-h');
+      w.style.removeProperty('--m-port-ar');
+    };
+    if(!root.classList.contains('mobile') || root.classList.contains('landscape') || !wallOn){
+      clearVars();
+      return;
+    }
+    var cards = w.querySelectorAll('.wcard');
+    if(!cards.length){ clearVars(); return; }
+    var cw = w.clientWidth, ch = w.clientHeight;
+    if(cw <= 0 || ch <= 0) return;
+
+    var cs = window.getComputedStyle ? window.getComputedStyle(w) : null;
+    var padTop = cs ? (parseFloat(cs.paddingTop) || 10) : 10;
+    var padBot = cs ? (parseFloat(cs.paddingBottom) || 12) : 12;
+    var padL = cs ? (parseFloat(cs.paddingLeft) || 12) : 12;
+    var padR = cs ? (parseFloat(cs.paddingRight) || 12) : 12;
+    var gap = cs ? (parseFloat(cs.rowGap || cs.gap) || 11) : 11;
+
+    var landCount = 0, portCount = 0;
+    for(var i = 0; i < cards.length; i++){
+      if(cards[i].classList.contains('land')) landCount++;
+      else portCount++;
+    }
+    var portRows = Math.ceil(portCount / 2);
+    var totalRows = landCount + portRows;
+    if(totalRows <= 0){ clearVars(); return; }
+
+    var innerW = Math.max(200, cw - padL - padR);
+    var colW = Math.max(96, (innerW - gap) / 2);
+    var availH = ch - padTop - padBot - Math.max(0, totalRows - 1) * gap;
+
+    var natLandH = Math.round(innerW * 9 / 16);
+    var natPortH = (cards.length === 1 && portCount === 1)
+      ? Math.round(Math.min(242, innerW * 0.66) * 14.8 / 9)
+      : Math.round(colW * 14.2 / 9);
+    var minLandH = Math.max(132, Math.round(innerW * 0.38));
+    var minPortH = Math.max(172, Math.round(colW * 1.02));
+
+    var natTotal = landCount * natLandH + portRows * natPortH;
+    var minTotal = landCount * minLandH + portRows * minPortH;
+
+    var landH = natLandH, portH = natPortH;
+    if(availH > 0 && natTotal > availH){
+      if(availH >= minTotal){
+        var scale = availH / natTotal;
+        landH = landCount > 0 ? Math.max(minLandH, Math.min(natLandH, Math.floor(natLandH * scale))) : natLandH;
+        var rem = availH - landCount * landH;
+        if(portRows > 0){
+          portH = Math.max(minPortH, Math.min(natPortH, Math.floor(rem / portRows)));
+        }
+      } else {
+        landH = minLandH;
+        portH = minPortH;
+      }
+    }
+
+    w.style.setProperty('--m-land-h', landH + 'px');
+    w.style.setProperty('--m-land-ar', 'auto');
+    w.style.setProperty('--m-port-h', portH + 'px');
+    w.style.setProperty('--m-port-ar', 'auto');
+  }
+  window.addEventListener('resize', fitMobileWall);
+  if(window.visualViewport) window.visualViewport.addEventListener('resize', fitMobileWall);
+  if(window.ResizeObserver && $('devWall')){
+    try { new ResizeObserver(fitMobileWall).observe($('devWall')); } catch(_){}
   }
 
   // 按设备小并发（最多 3 台不同设备并行）后台预加载缩略图：
