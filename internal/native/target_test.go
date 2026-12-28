@@ -6,8 +6,8 @@ import (
 )
 
 type fakeWindow struct {
-	rect                             Rect
-	visible, front                   bool
+	rect                              Rect
+	visible, front                    bool
 	focusWorks, restoreWorks, focused bool
 }
 

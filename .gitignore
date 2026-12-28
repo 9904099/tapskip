@@ -5,6 +5,12 @@
 /padrelay/android/build/
 /padrelay/android/.keystore/
 /padrelay/.webrtc-sdk/
+/padrelay/data/
+/padrelay/.env
+/padrelay/config.json
+/padrelay/accounts.json*
+/padrelay/secret
+/padrelay/*.secret
 /padrelay/server/data/
 /padrelay/server/accounts.json*
 *.apk

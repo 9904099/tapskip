@@ -17,8 +17,13 @@ const searchInput = $('#search')
 const filterAll = $('#filter-all')
 const filterOnline = $('#filter-online')
 const consoleFrame = $('#console')
+const consoleLeft = $('#console-left')
+const consoleRight = $('#console-right')
 const consoleTitle = $('#console-title')
 const consoleIcon = $('#console-icon')
+const consoleHostBadge = $('#console-host-badge')
+const consoleImmersiveBtn = $('#console-immersive')
+const consoleRestoreBtn = $('#console-restore')
 const consoleReload = $('#console-reload')
 const consoleFull = $('#console-full')
 const backButton = $('#back')
@@ -61,10 +66,14 @@ let localId = '' // this PC's PadRelay device id, marked as 本机 in the list
 let lastView = null // last device list, re-rendered on search / filter
 let onlineOnly = false
 let currentDevice = null
+let consoleOrigin = ''
 let toastTimer = 0
 let appWindows = []
 let selectedAppHandle = 0
 let loadingApps = false
+let consoleImmersive = false
+const thumbCache = new Map()
+let thumbFetching = false
 
 const defaultHostHelp = '默认关闭。开启后，这台 Windows 电脑会以被控端身份上线，同账号设备可以在自己的设备列表中选择它。'
 
@@ -85,9 +94,46 @@ hostConfirm.addEventListener('change', () => {
 let shareMode = localStorage.getItem('tapskip.host.share') === 'window' ? 'window' : 'screen'
 
 function show(view) {
+  document.body.dataset.view = view
   loginView.hidden = view !== 'login'
   devicesView.hidden = view !== 'devices'
   consoleView.hidden = view !== 'console'
+  if (view !== 'console' && consoleImmersive) setConsoleImmersive(false)
+  if (view === 'console') requestAnimationFrame(syncConsoleInsets)
+  if (view === 'devices' && lastView) loadDeviceThumbnails(lastView.devices || [])
+}
+
+function syncConsoleInsets() {
+  if (consoleView.hidden || !consoleOrigin || !consoleFrame.contentWindow) return
+  const viewRect = consoleView.getBoundingClientRect()
+  const leftRect = consoleLeft ? consoleLeft.getBoundingClientRect() : { right: 0 }
+  const rightRect = consoleRight ? consoleRight.getBoundingClientRect() : { left: viewRect.right }
+  const left = Math.max(0, Math.ceil(leftRect.right - viewRect.left) + 10)
+  const right = Math.max(0, Math.ceil(viewRect.right - rightRect.left) + 10)
+  try {
+    consoleFrame.contentWindow.postMessage({
+      type: 'tapskip:insets',
+      left,
+      right,
+      immersive: consoleImmersive,
+    }, consoleOrigin)
+  } catch {}
+}
+
+function setConsoleImmersive(on) {
+  consoleImmersive = !!on
+  consoleView.classList.toggle('immersive', consoleImmersive)
+  if (consoleImmersiveBtn) consoleImmersiveBtn.setAttribute('aria-pressed', String(consoleImmersive))
+  if (consoleRestoreBtn) consoleRestoreBtn.hidden = !consoleImmersive
+  syncConsoleInsets()
+}
+
+function formatConsoleTitle(device) {
+  const name = String(device.name || '').trim()
+  const id = String(device.id || '').trim()
+  if (!name || name === id) return id || name
+  if (id.toLowerCase() === `pc-${name.toLowerCase()}`) return name
+  return `${name} · ${id}`
 }
 
 // Toast: short status line at the bottom; errors stay a little longer.
@@ -116,7 +162,7 @@ function deviceKind(device) {
   if (String(device.id || '').startsWith('pc-')) return 'pc'
   const w = Number(device.width) || 0
   const h = Number(device.height) || 0
-  if (w > 0 && h > 0 && (Math.min(w, h) >= 1200 || Math.max(w, h) / Math.min(w, h) < 1.5)) return 'tablet'
+  if (w > 0 && h > 0 && Math.max(w, h) / Math.min(w, h) <= 1.72) return 'tablet'
   return 'phone'
 }
 
@@ -227,6 +273,16 @@ function setHostUI() {
     : host.reconnect ? '控制端 · 重连中'
       : watching ? (host.allowed ? '控制端 · 正在被控制' : host.denied ? '控制端 · 已拒绝' : '控制端 · 等待确认')
         : '控制端 · 被控中'
+  if (consoleHostBadge) {
+    consoleHostBadge.hidden = !on
+    consoleHostBadge.classList.toggle('hosting', on && state !== 'live')
+    consoleHostBadge.classList.toggle('live', state === 'live')
+    consoleHostBadge.textContent = !on ? ''
+      : host.reconnect ? '本机重连中'
+        : watching ? (host.allowed ? '本机正在被控' : host.denied ? '本机已拒绝' : '本机待确认')
+          : '本机被控中'
+    requestAnimationFrame(syncConsoleInsets)
+  }
   hostState.textContent = {
     off: '未开启', online: '已上线，等待连接', waiting: host && host.denied ? '已拒绝当前连接' : '等待你确认',
     live: '正在被控制', reconnecting: '连接中断，正在重连',
@@ -280,10 +336,40 @@ function renderDevices(view) {
   for (const device of shown) {
     const local = !!localId && device.id === localId
     const kind = deviceKind(device)
+    const kindName = { phone: '手机', tablet: '平板', pc: '电脑' }[kind]
     const card = document.createElement('article')
     card.className = 'device' + (local ? ' local' : device.online ? '' : ' offline')
     card.dataset.device = device.id
     card.dataset.kind = kind
+
+    // Sculpted screen preview stage with live thumbnail + aurora silhouette fallback
+    const stage = document.createElement('div')
+    stage.className = 'device-stage'
+    const art = document.createElement('div')
+    art.className = 'device-art'
+    art.setAttribute('aria-hidden', 'true')
+    art.innerHTML = ICONS[kind]
+    const thumb = document.createElement('img')
+    thumb.className = 'device-thumb'
+    thumb.alt = ''
+    const cached = thumbCache.get(device.id)
+    if (cached && cached.url && device.online) {
+      thumb.src = cached.url
+      card.classList.add('has-thumb')
+    }
+    const stageTop = document.createElement('div')
+    stageTop.className = 'device-stage-top'
+    const status = document.createElement('span')
+    status.className = 'status ' + (local ? 'local' : device.online ? 'online' : 'offline')
+    status.textContent = local ? '本机' : device.online ? '在线' : '离线'
+    const resBadge = document.createElement('span')
+    resBadge.className = 'stage-res'
+    resBadge.textContent = device.width > 0 && device.height > 0 ? `${device.width} × ${device.height}` : kindName
+    stageTop.append(status, resBadge)
+    stage.append(art, thumb, stageTop)
+
+    const body = document.createElement('div')
+    body.className = 'device-body'
     const icon = document.createElement('span')
     icon.className = 'device-icon'
     icon.innerHTML = ICONS[kind]
@@ -292,19 +378,22 @@ function renderDevices(view) {
     const name = document.createElement('b')
     name.textContent = device.name || device.id
     name.title = device.name || device.id
-    const status = document.createElement('span')
-    status.className = 'status ' + (local ? 'local' : device.online ? 'online' : 'offline')
-    status.textContent = local ? '本机' : device.online ? '在线' : '离线'
-    head.append(name, status)
+    head.append(name)
+    const sub = document.createElement('div')
+    sub.className = 'device-sub'
+    const meta = document.createElement('p')
+    meta.textContent = `${kindName} ·`
     const id = document.createElement('code')
     id.textContent = device.id
-    const meta = document.createElement('p')
-    const kindName = { phone: '手机', tablet: '平板', pc: '电脑' }[kind]
-    meta.textContent = device.width > 0 && device.height > 0 ? `${kindName} · ${device.width} × ${device.height}` : `${kindName} · 尺寸未知`
+    sub.append(meta, id)
+    body.append(icon, head, sub)
+
+    const foot = document.createElement('div')
+    foot.className = 'device-foot'
     const tags = document.createElement('div')
     tags.className = 'tags'
     const caps = Array.isArray(device.caps) ? device.caps : []
-    for (const [cap, label] of [['h264', 'H.264'], ['snapshot', '快照'], ['touch', '可操作'], ['root', 'root'], ['rtc2', 'P2P']]) {
+    for (const [cap, label] of [['h264', 'H.264'], ['snapshot', '快照'], ['touch', '可操作'], ['clip', '剪贴板'], ['file', '文件投递'], ['root', 'root'], ['rtc2', 'P2P']]) {
       if (!caps.includes(cap)) continue
       const tag = document.createElement('span')
       tag.className = 'tag'
@@ -320,9 +409,51 @@ function renderDevices(view) {
       event.stopPropagation()
       openConsole(device)
     })
+    foot.append(tags, button)
+
     if (!local && device.online) card.addEventListener('click', () => openConsole(device))
-    card.append(icon, head, id, meta, tags, button)
+    card.append(stage, body, foot)
     devicesEl.append(card)
+  }
+  loadDeviceThumbnails(shown)
+}
+
+async function loadDeviceThumbnails(shown) {
+  if (thumbFetching || devicesView.hidden || !loggedIn) return
+  const api = window.go && window.go.main && window.go.main.Desktop
+  if (!api || typeof api.PadRelaySnapshot !== 'function') return
+  const now = Date.now()
+  const queue = (shown || []).filter((d) => {
+    if (!d.online || (localId && d.id === localId)) return false
+    const c = thumbCache.get(d.id)
+    if (c && now - c.at < (c.url ? 12000 : 25000)) return false
+    return true
+  })
+  if (!queue.length) return
+  thumbFetching = true
+  try {
+    for (const d of queue) {
+      if (devicesView.hidden || !loggedIn) break
+      try {
+        const dataUrl = await api.PadRelaySnapshot(d.id)
+        if (dataUrl && dataUrl.startsWith('data:image/')) {
+          thumbCache.set(d.id, { url: dataUrl, at: Date.now() })
+          for (const card of devicesEl.querySelectorAll('.device')) {
+            if (card.dataset.device === d.id) {
+              const img = card.querySelector('.device-thumb')
+              if (img) img.src = dataUrl
+              card.classList.add('has-thumb')
+            }
+          }
+        } else {
+          thumbCache.set(d.id, { url: '', at: Date.now() })
+        }
+      } catch {
+        thumbCache.set(d.id, { url: '', at: Date.now() })
+      }
+    }
+  } finally {
+    thumbFetching = false
   }
 }
 
@@ -347,11 +478,21 @@ async function openConsole(device) {
     const snapshot = !Array.isArray(device.caps) || !device.caps.includes('h264')
     const url = await window.go.main.Desktop.PadRelayConsole(device.id, snapshot)
     currentDevice = device
-    consoleFrame.src = url
-    consoleTitle.textContent = `${device.name || device.id} · ${device.id}`
+    let embedUrl = url
+    try {
+      const parsed = new URL(url, location.href)
+      consoleOrigin = parsed.origin
+      parsed.searchParams.set('embed', '1')
+      embedUrl = parsed.toString()
+    } catch {
+      consoleOrigin = ''
+    }
+    consoleTitle.textContent = formatConsoleTitle(device)
+    consoleTitle.title = `${device.name || device.id} (${device.id})`
     consoleIcon.innerHTML = ICONS[deviceKind(device)]
-    show('console')
     backButton.hidden = false
+    show('console')
+    consoleFrame.src = embedUrl
   } catch (error) {
     setMessage(String(error), 'error')
   }
@@ -359,6 +500,7 @@ async function openConsole(device) {
 
 function backToDevices() {
   if (document.fullscreenElement) document.exitFullscreen().catch(() => {})
+  consoleOrigin = ''
   consoleFrame.src = 'about:blank'
   consoleTitle.textContent = ''
   currentDevice = null
@@ -1225,6 +1367,24 @@ loginForm.addEventListener('submit', async (event) => {
   }
 })
 
+window.__tapskipResume = async (server, username, session) => {
+  const view = await window.go.main.Desktop.PadRelayResume(server, username, session)
+  window.clearInterval(refreshTimer)
+  loggedIn = true
+  localStorage.setItem('tapskip.padrelay.server', server)
+  localStorage.setItem('tapskip.padrelay.username', username)
+  localId = view.localId || ''
+  who.textContent = `${view.username} · ${view.server}`
+  logoutButton.hidden = false
+  setHostUI()
+  if (shareMode === 'window') refreshHostWindows(true)
+  renderDevices(view)
+  setMessage('')
+  show('devices')
+  refreshTimer = window.setInterval(refreshDevices, 5000)
+  return { ok: true, username: view.username, count: (view.devices || []).length }
+}
+
 hostToggle.addEventListener('click', async () => {
   hostToggle.disabled = true
   try {
@@ -1249,9 +1409,11 @@ logoutButton.addEventListener('click', async () => {
   }
   window.clearInterval(refreshTimer)
   loggedIn = false
+  thumbCache.clear()
   backButton.hidden = true
   logoutButton.hidden = true
   who.textContent = ''
+  consoleOrigin = ''
   consoleFrame.src = 'about:blank'
   setMessage('')
   show('login')
@@ -1286,7 +1448,254 @@ consoleReload.addEventListener('click', () => { if (currentDevice) openConsole(c
 consoleFull.addEventListener('click', () => {
   if (document.fullscreenElement) document.exitFullscreen().catch(() => {})
   else consoleView.requestFullscreen().catch(() => setMessage('当前窗口不支持全屏', 'error'))
+  try { consoleFrame.focus() } catch {}
 })
+if (consoleImmersiveBtn) {
+  consoleImmersiveBtn.addEventListener('click', () => {
+    setConsoleImmersive(true)
+    try { consoleFrame.focus() } catch {}
+  })
+}
+if (consoleRestoreBtn) {
+  consoleRestoreBtn.addEventListener('click', () => {
+    setConsoleImmersive(false)
+    try { consoleFrame.focus() } catch {}
+  })
+}
+consoleFrame.addEventListener('load', () => {
+  syncConsoleInsets()
+  if (!consoleView.hidden) {
+    try { consoleFrame.focus() } catch {}
+  }
+})
+window.addEventListener('resize', () => syncConsoleInsets())
+if (typeof ResizeObserver === 'function') {
+  const ro = new ResizeObserver(() => syncConsoleInsets())
+  if (consoleLeft) ro.observe(consoleLeft)
+  if (consoleRight) ro.observe(consoleRight)
+}
+
+let lastLocalClipSeq = 0
+let lastRemoteWrittenText = ''
+let nativeDropSeq = 0
+const CHUNK_BYTES = 192 * 1024
+
+function bytesToB64(u8) {
+  const step = 0x8000
+  const parts = []
+  for (let i = 0; i < u8.length; i += step) {
+    parts.push(String.fromCharCode(...u8.subarray(i, i + step)))
+  }
+  return btoa(parts.join(''))
+}
+
+async function streamClipboardFilesToConsole(files, normX, normY) {
+  const api = window.go && window.go.main && window.go.main.Desktop
+  if (!api || typeof api.ReadClipboardFileChunk !== 'function') return
+  for (const f of files) {
+    if (consoleView.hidden || !consoleOrigin || !consoleFrame.contentWindow) break
+    const dropId = `cf_${Date.now()}_${++nativeDropSeq}`
+    consoleFrame.contentWindow.postMessage({
+      type: 'tapskip:native-file:begin',
+      dropId,
+      name: f.name,
+      size: f.size,
+      normX,
+      normY,
+    }, consoleOrigin)
+    let offset = 0
+    let failed = false
+    while (offset < f.size) {
+      const len = Math.min(CHUNK_BYTES, f.size - offset)
+      try {
+        const b64 = await api.ReadClipboardFileChunk(f.path, offset, len)
+        offset += len
+        consoleFrame.contentWindow.postMessage({
+          type: 'tapskip:native-file:chunk',
+          dropId,
+          b64,
+        }, consoleOrigin)
+      } catch (err) {
+        failed = true
+        consoleFrame.contentWindow.postMessage({
+          type: 'tapskip:native-file:abort',
+          dropId,
+          error: String(err),
+        }, consoleOrigin)
+        break
+      }
+    }
+    if (!failed) {
+      consoleFrame.contentWindow.postMessage({
+        type: 'tapskip:native-file:end',
+        dropId,
+      }, consoleOrigin)
+    }
+  }
+}
+
+async function streamDomFilesToConsole(fileList, clientX, clientY) {
+  if (consoleView.hidden || !consoleOrigin || !consoleFrame.contentWindow) return
+  const rect = consoleFrame.getBoundingClientRect()
+  const cssX = clientX - rect.left
+  const cssY = clientY - rect.top
+  for (const file of Array.from(fileList || [])) {
+    if (!file) continue
+    const dropId = `df_${Date.now()}_${++nativeDropSeq}`
+    consoleFrame.contentWindow.postMessage({
+      type: 'tapskip:native-file:begin',
+      dropId,
+      name: file.name,
+      size: file.size,
+      cssX,
+      cssY,
+    }, consoleOrigin)
+    let offset = 0
+    while (offset < file.size) {
+      const end = Math.min(file.size, offset + CHUNK_BYTES)
+      const buf = await file.slice(offset, end).arrayBuffer()
+      offset = end
+      consoleFrame.contentWindow.postMessage({
+        type: 'tapskip:native-file:chunk',
+        dropId,
+        b64: bytesToB64(new Uint8Array(buf)),
+      }, consoleOrigin)
+    }
+    consoleFrame.contentWindow.postMessage({
+      type: 'tapskip:native-file:end',
+      dropId,
+    }, consoleOrigin)
+  }
+}
+
+async function pollLocalClipboardForConsole(force) {
+  if (consoleView.hidden || !consoleOrigin || !consoleFrame.contentWindow) return
+  const api = window.go && window.go.main && window.go.main.Desktop
+  if (!api) return
+  try {
+    if (typeof api.GetClipboardSnapshot === 'function') {
+      const snap = await api.GetClipboardSnapshot(force ? 0 : lastLocalClipSeq)
+      if (!snap || snap.unchanged) return
+      lastLocalClipSeq = snap.seq || 0
+      if (snap.text && snap.text !== lastRemoteWrittenText && consoleOrigin && consoleFrame.contentWindow) {
+        consoleFrame.contentWindow.postMessage({ type: 'tapskip:clip:host-focus', text: snap.text }, consoleOrigin)
+      }
+      return
+    }
+    if (typeof api.GetClipboardText === 'function') {
+      const text = await api.GetClipboardText()
+      if (text && text !== lastRemoteWrittenText && consoleOrigin && consoleFrame.contentWindow) {
+        consoleFrame.contentWindow.postMessage({ type: 'tapskip:clip:host-focus', text }, consoleOrigin)
+      }
+    }
+  } catch {}
+}
+
+window.setInterval(() => { pollLocalClipboardForConsole(false) }, 450)
+
+document.addEventListener('keydown', async (event) => {
+  if (consoleView.hidden) return
+  if (event.ctrlKey && event.shiftKey && event.key.toLowerCase() === 'h') {
+    event.preventDefault()
+    setConsoleImmersive(!consoleImmersive)
+    return
+  }
+  if ((event.ctrlKey || event.metaKey) && !event.altKey && !event.shiftKey && event.key.toLowerCase() === 'v') {
+    event.preventDefault()
+    if (consoleOrigin && consoleFrame.contentWindow) {
+      consoleFrame.contentWindow.postMessage({ type: 'tapskip:outer:paste' }, consoleOrigin)
+      try { consoleFrame.focus() } catch {}
+    }
+  }
+})
+
+// Bridge native Windows clipboard & unified cockpit layout to the embedded PadRelay console iframe
+// (strictly origin-checked against the active relay origin).
+window.addEventListener('message', async (event) => {
+  if (!consoleOrigin || event.origin !== consoleOrigin || event.source !== consoleFrame.contentWindow) return
+  const data = event.data
+  if (!data || typeof data !== 'object') return
+  const api = window.go && window.go.main && window.go.main.Desktop
+  if (data.type === 'tapskip:clip:get') {
+    let text = ''
+    try {
+      if (api && typeof api.GetClipboardText === 'function') text = await api.GetClipboardText()
+    } catch {}
+    try {
+      consoleFrame.contentWindow.postMessage({ type: 'tapskip:clip:val', reqId: data.reqId, text: text || '' }, consoleOrigin)
+    } catch {}
+  } else if (data.type === 'tapskip:clip:paste') {
+    try {
+      if (api && typeof api.GetClipboardSnapshot === 'function') {
+        const snap = await api.GetClipboardSnapshot(0)
+        lastLocalClipSeq = (snap && snap.seq) || lastLocalClipSeq
+        if (snap && Array.isArray(snap.files) && snap.files.length > 0) {
+          consoleFrame.contentWindow.postMessage({
+            type: 'tapskip:clip:paste-res',
+            reqId: data.reqId,
+            kind: 'files',
+            count: snap.files.length,
+          }, consoleOrigin)
+          await streamClipboardFilesToConsole(snap.files, data.x, data.y)
+          return
+        }
+        consoleFrame.contentWindow.postMessage({
+          type: 'tapskip:clip:paste-res',
+          reqId: data.reqId,
+          kind: 'text',
+          text: (snap && snap.text) || '',
+        }, consoleOrigin)
+        return
+      }
+      let text = ''
+      if (api && typeof api.GetClipboardText === 'function') text = await api.GetClipboardText()
+      consoleFrame.contentWindow.postMessage({
+        type: 'tapskip:clip:paste-res',
+        reqId: data.reqId,
+        kind: 'text',
+        text: text || '',
+      }, consoleOrigin)
+    } catch {
+      try {
+        consoleFrame.contentWindow.postMessage({ type: 'tapskip:clip:paste-res', reqId: data.reqId, kind: 'text', text: '' }, consoleOrigin)
+      } catch {}
+    }
+  } else if (data.type === 'tapskip:clip:set') {
+    try {
+      const txt = String(data.text || '')
+      lastRemoteWrittenText = txt
+      if (api && typeof api.SetClipboardText === 'function') await api.SetClipboardText(txt)
+      if (api && typeof api.GetClipboardSnapshot === 'function') {
+        const snap = await api.GetClipboardSnapshot(0)
+        if (snap) lastLocalClipSeq = snap.seq || lastLocalClipSeq
+      }
+    } catch {}
+  } else if (data.type === 'tapskip:ui:ready') {
+    syncConsoleInsets()
+    pollLocalClipboardForConsole(true)
+  } else if (data.type === 'tapskip:ui:toggle-immersive') {
+    setConsoleImmersive(!consoleImmersive)
+  }
+})
+
+window.addEventListener('focus', () => { pollLocalClipboardForConsole(true) })
+
+// Forward files dropped onto the outer shell header directly into the remote console stage.
+window.addEventListener('dragover', (event) => {
+  if (event.dataTransfer && Array.from(event.dataTransfer.types || []).includes('Files')) {
+    event.preventDefault()
+    event.dataTransfer.dropEffect = 'copy'
+  }
+})
+window.addEventListener('drop', (event) => {
+  if (event.dataTransfer && Array.from(event.dataTransfer.types || []).includes('Files')) {
+    event.preventDefault()
+    if (!consoleView.hidden && event.dataTransfer.files && event.dataTransfer.files.length > 0) {
+      streamDomFilesToConsole(event.dataTransfer.files, event.clientX, event.clientY)
+    }
+  }
+})
+
 setShareMode(shareMode)
 
 if (window.go && window.go.main && window.go.main.Desktop && window.go.main.Desktop.Version) {
@@ -1294,3 +1703,29 @@ if (window.go && window.go.main && window.go.main.Desktop && window.go.main.Desk
 }
 
 show('login')
+
+if (window.go && window.go.main && window.go.main.Desktop && typeof window.go.main.Desktop.PadRelayTryRestore === 'function') {
+  window.go.main.Desktop.PadRelayTryRestore().then((res) => {
+    if (!res || !res.restored || !res.view || loggedIn) return
+    const view = res.view
+    window.clearInterval(refreshTimer)
+    loggedIn = true
+    localStorage.setItem('tapskip.padrelay.server', view.server)
+    localStorage.setItem('tapskip.padrelay.username', view.username)
+    localId = view.localId || ''
+    who.textContent = `${view.username} · ${view.server}`
+    logoutButton.hidden = false
+    setHostUI()
+    if (shareMode === 'window') refreshHostWindows(true)
+    renderDevices(view)
+    setMessage('')
+    show('devices')
+    refreshTimer = window.setInterval(refreshDevices, 5000)
+    if (res.autoHostScreen && !host) {
+      hostConfirm.checked = false
+      localStorage.setItem('tapskip.host.confirm', 'off')
+      setShareMode('screen')
+      hostToggle.click()
+    }
+  }).catch(() => {})
+}

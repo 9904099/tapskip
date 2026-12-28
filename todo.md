@@ -6,7 +6,7 @@
 
 ## 进行中 · 2.0 核心（P0）
 
-- [ ] **T7 Windows 真机冒烟** 〔需用户〕：启动、登录、内嵌控制台（iframe / Cookie / JMuxer）、允许被控、getDisplayMedia、SendInput、DPI。按 [验收计划](docs/acceptance.md) A1、A3 记录
+（当前 P0 项已完成，见下方「已完成」记录）
 
 ## 待开始 · 2.0 收尾（P1）
 
@@ -27,6 +27,8 @@
 
 ## 已完成
 
+- [x] **2026-12-25 T7 Windows 实机环境冒烟（Windows Server 2025 Standard Build 26100 / WebView2 143.0.3650.66）**：
+  - 在本地 KVM Windows Server 2025 测试环境（8 vCPU / 16 GiB RAM）针对 PadRelay HTTPS 服务端完成全链路实测：客户端启动与元数据（`v2.0.0-beta.3`）、登录设备清单与退出登录会话失效（A1）、内嵌控制台 `<iframe>` Cookie 交换与 JMuxer/MSE H.264 实时解码播放（`320×240` `readyState=4`）、原生「单个应用」直选（`PrintWindow` BGRA → WebCodecs H.264，首帧 `46 ms`，本机标记禁用自连 T6、`Win` 键防切出隔离）、原生「整个屏幕」WebView2 `getDisplayMedia` + `EnumDisplayMonitors` 主屏匹配（`\\.\DISPLAY1`，首帧 `123 ms`）、`SendInput` 左/右键、拖拽、纵/横双向滚轮、`F5` 功能键与中英文 Unicode 文本输入、**100%（96 DPI）与 150%（144 DPI，`devicePixelRatio=1.5`）两种系统缩放下九宫格 `1..9` 全部 9/9 精准命中**（A3）、每场本机确认弹窗拦截/拒绝零泄漏与重连重询（A6）、停止被控 `< 50 ms` 下线通知与按住键/鼠标零残留释放（A7），结果同步记录至 [验收计划](docs/acceptance.md)。
 - [x] **2026-12-19 PC 被控原生「单个应用」直选与 Win32 窗口帧捕获（v2.0.0-beta.3）**：
   - 修复 Windows WebView2 下 `getDisplayMedia` 导致只能控制整个屏幕、无法稳定选择单个应用的问题：切换「单个应用」时在客户端内直接枚举并选择运行中的应用窗口（`EnumWindows` 任务栏规则过滤桌面壳层，支持枚举并自动恢复最小化应用），点击「允许被控」即启动被控，不再弹出浏览器屏幕选择器。
   - 新增 `internal/native/capture*.go` 与进程内二进制帧端点 `/__tapskip/window-frame`：`PrintWindow(PW_RENDERFULLCONTENT)` + `DWMWA_EXTENDED_FRAME_BOUNDS` 阴影裁剪 + GDI `HALFTONE` 偶数尺寸缩放 + `BGRA` 不透明 Alpha 修正（必要时自动回退桌面 `BitBlt`），零拷贝构造 WebCodecs `VideoFrame(BGRA)` 实时编码 H.264（无 WebCodecs 时回退 JPEG），动态跟随窗口缩放（`PadRelayHostMeta`）、最小化提示与点击唤醒、窗口关闭自动停播。

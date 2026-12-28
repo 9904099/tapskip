@@ -7,7 +7,7 @@
 1. 先读 [README](../README.md) → [产品文档](product.md) → [技术架构](architecture.md) → [待办](../todo.md)。
 2. **每轮工作从 [todo.md](../todo.md) 里第一个未完成项开始**；完成后勾选，并写上验证方式（命令或证据）。
 3. 产品范围以 [product.md](product.md) 为准，协议以 [padrelay-protocol.md](padrelay-protocol.md) 为准；改了行为就同步更新文档。
-4. 本仓库只放 TapSkip 客户端。需要修改 PadRelay 服务端或 Android 端时，到 `../padrelay`（`github.com/9904099/padrelay`）单独提交，并保持旧客户端兼容。
+4. 本仓库已统一融合 TapSkip Windows 客户端与 `padrelay/`（中继服务端 + Web 控制台 + Android 客户端），改动服务端或协议时需保持对旧客户端兼容。
 5. 被删除的旧代码（自建 Hub、Vue 工作台、Android 调试包、M0）都在 tag `archive/pre-cleanup-2026-12-19`，需要时用 `git show archive/pre-cleanup-2026-12-19:<path>` 取回。
 
 ## 2. 目录结构
@@ -25,6 +25,7 @@ tapskip/
 ├── internal/
 │   ├── padrelay/              PadRelay 1.x 客户端：client.go（REST）、host.go（设备通道）
 │   └── native/                系统输入：Windows SendInput、Linux xdotool（测试用）
+├── padrelay/                  融合后的 PadRelay 中继服务端、Web 控制台、Android 客户端与 Docker 部署文件
 ├── tests/                     Node 端到端测试（playwright-core）
 │   ├── desktop-ui.mjs         界面测试（假 Wails 绑定）
 │   ├── measure-host.mjs       被控端编码吞吐量测量
@@ -42,13 +43,7 @@ tapskip/
     └── archive/               历史资料（立项原始方案）
 ```
 
-推荐把两个仓库并排放置，`make compat` 会默认使用 `../padrelay/server`：
-
-```
-/root/aiwork/
-├── tapskip/     本仓库
-└── padrelay/    git clone ssh://git@github.com/9904099/padrelay.git
-```
+`make compat` 与 `scripts/release.sh` 默认直接使用仓库内的 `./padrelay`（可通过 `PADRELAY_SERVER` / `PADRELAY_DIR` 覆盖）。
 
 ## 3. 开发环境
 
@@ -66,7 +61,7 @@ sudo bash scripts/setup-dev.sh        # SKIP_ANDROID=1 可跳过 Android SDK
 | Node.js / npm | 24 / 11 | 端到端测试 |
 | Chromium | Playwright 1.58.2 自带的 Chrome headless shell，`/usr/bin/chromium` 为软链接 | 界面测试（支持 H.264 WebCodecs）。可以用 `CHROMIUM_PATH` 换成别的浏览器 |
 | Xvfb、xev、xdotool | apt | X11 输入实测 |
-| JDK 17、Android SDK 34、Build Tools 34.0.0 | `~/Android/Sdk` | 构建 PadRelay Android App（在 padrelay 仓库） |
+| JDK 17、Android SDK 34、Build Tools 34.0.0 | `~/Android/Sdk` | 构建 PadRelay Android App（`padrelay/android/`） |
 
 > [!NOTE]
 > 测试默认用 headless shell 而不是完整版 Chrome for Testing：在这台 8 核虚拟机上，1080p H.264 编码时完整版只有约 18 fps，headless shell 约 30 fps，更接近真实桌面性能。
@@ -88,7 +83,7 @@ sudo bash scripts/setup-dev.sh        # SKIP_ANDROID=1 可跳过 Android SDK
 本地手动联调（不需要 Windows）：
 
 ```bash
-cd ../padrelay/server && go build -o /tmp/padrelay . && \
+cd padrelay/server && go build -o /tmp/padrelay . && \
   PADRELAY_ADDR=127.0.0.1:8095 PADRELAY_ACCOUNTS=/tmp/pr-accounts.json \
   PADRELAY_WEB_DIR=$PWD/web PADRELAY_SECRET=dev /tmp/padrelay
 # 浏览器打开 http://127.0.0.1:8095/ 注册账号

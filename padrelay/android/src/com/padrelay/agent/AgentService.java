@@ -93,6 +93,34 @@ public class AgentService extends Service {
     private volatile boolean lastRestoreOk = true;
     private volatile long lastInputAt = System.currentTimeMillis();
     private volatile long lastFrameAt = System.currentTimeMillis();
+    private volatile String lastSyncedClip = "";
+    private android.content.ClipboardManager.OnPrimaryClipChangedListener clipListener;
+    private final java.util.Map<String, IncomingTransfer> activeTransfers =
+            new java.util.concurrent.ConcurrentHashMap<>();
+
+    private static final class IncomingTransfer {
+        final String id;
+        final String safeName;
+        final java.io.OutputStream out;
+        final android.net.Uri mediaUri;
+        final java.io.File legacyFile;
+        final boolean targeted;
+        final float x, y;
+        long written;
+
+        IncomingTransfer(String id, String safeName, java.io.OutputStream out,
+                         android.net.Uri mediaUri, java.io.File legacyFile,
+                         boolean targeted, float x, float y) {
+            this.id = id;
+            this.safeName = safeName;
+            this.out = out;
+            this.mediaUri = mediaUri;
+            this.legacyFile = legacyFile;
+            this.targeted = targeted;
+            this.x = x;
+            this.y = y;
+        }
+    }
     private volatile long frameCount;
     private boolean idleDowngraded;
     private PowerManager.WakeLock wakeLock;
@@ -281,6 +309,7 @@ public class AgentService extends Service {
         }
         armWatchdog(this);
         ensureHeartbeat();
+        registerClipboardWatch();
         // 组网保活：被控端多是移动使用，WiFi↔4G 切换/运营商 NAT 超时会让 EasyTier 掉线，
         // 掉线后这台设备在 10.42.0.x 上就彻底不可达（中继在 NAT 后没有入站端口，
         // 推不了包也开不了 shell）。守护跟着被控服务一起起停。
@@ -358,6 +387,8 @@ public class AgentService extends Service {
         alive = false;
         watching = false;
         if (running == this) running = null;
+        unregisterClipboardWatch();
+        abortAllTransfers();
         MeshGuard.stop();
         // 注意：系统杀服务后由 START_STICKY 重建，闹钟不解约；只有显式 STOP 才取消。
         handler.removeCallbacksAndMessages(null);
@@ -576,12 +607,12 @@ public class AgentService extends Service {
             r.put("password", prefs.password());
             r.put("id", prefs.id());
             r.put("name", prefs.name());
-            r.put("width", capW);
-            r.put("height", capH);
+            r.put("width", capW > 0 ? capW : screenW);
+            r.put("height", capH > 0 ? capH : screenH);
             boolean rooted = Root.available();
             r.put("rooted", rooted);
             JSONArray caps = new JSONArray();
-            caps.put("h264").put("touch").put("snapshot");
+            caps.put("h264").put("touch").put("snapshot").put("clip").put("file");
             if (!rooted) caps.put("h264-au");
             // rtc2 = 已修好「中继采集与 WebRTC 抢同一个投屏授权」的顺序问题；
             // 控制端只对带这个标记的设备发起 P2P，旧版本继续走中继。
@@ -625,6 +656,7 @@ public class AgentService extends Service {
                     break;
                 case "stop":
                     InjectService.releaseTouch();
+                    abortAllTransfers();
                     // 最后一个控制端离开：立刻停采集并释放亮屏锁，屏幕按用户超时自然熄灭。
                     watching = false;
                     if (rtc != null) stopRtc();
@@ -636,7 +668,7 @@ public class AgentService extends Service {
                     if (capture != null) capture.requestKeyFrame();
                     break;
                 case "file": {
-                    saveIncomingFile(m.optString("name", "upload.bin"), m.optString("data", ""));
+                    handleIncomingFile(m);
                     break;
                 }
                 case "text": {
@@ -690,6 +722,7 @@ public class AgentService extends Service {
                     String a = m.optString("a");
                     if ("set".equals(a)) {
                         String payload = m.optString("text", "");
+                        lastSyncedClip = payload;
                         boolean done = Root.available() && RootInput.setClipboard(payload);
                         if (!done) {
                             InjectService i = InjectService.get();
@@ -697,18 +730,9 @@ public class AgentService extends Service {
                         }
                     } else if ("get".equals(a)) {
                         // App 后台读剪贴板在 Android 10+ 会被拒；root helper 通过 IClipboard 读不受限。
-                        String clip = Root.available() ? RootInput.getClipboard() : null;
-                        if (clip == null) {
-                            InjectService i = InjectService.get();
-                            if (i != null) clip = i.getClipboard();
-                        }
-                        JSONObject o = new JSONObject();
-                        try {
-                            o.put("t", "clip");
-                            o.put("a", "value");
-                            o.put("text", clip == null ? "" : clip);
-                        } catch (Exception ignored) {}
-                        if (ws != null) ws.sendText(o.toString());
+                        String clip = readCurrentDeviceClipboard();
+                        lastSyncedClip = clip == null ? "" : clip;
+                        pushClipboardValue(lastSyncedClip, m.optBoolean("auto", false));
                     }
                     break;
                 }
@@ -895,39 +919,217 @@ public class AgentService extends Service {
         rtc.onOffer(sdp, ice);
     }
 
-    /** 控制端上传的文件：base64 解码后写进系统「下载」目录（MediaStore，Android 10+）。 */
-    private void saveIncomingFile(String name, String b64) {
+    private String readCurrentDeviceClipboard() {
+        String clip = Root.available() ? RootInput.getClipboard() : null;
+        if (clip == null) {
+            InjectService i = InjectService.get();
+            if (i != null) clip = i.getClipboard();
+        }
+        return clip;
+    }
+
+    private void pushClipboardValue(String text, boolean auto) {
+        if (ws == null || !registered) return;
+        JSONObject o = new JSONObject();
         try {
-            byte[] data = android.util.Base64.decode(b64, android.util.Base64.DEFAULT);
-            String safe = name.replaceAll("[\\\\/:*?\"<>|]", "_");
-            if (android.os.Build.VERSION.SDK_INT >= 29) {
-                android.content.ContentValues cv = new android.content.ContentValues();
-                cv.put(android.provider.MediaStore.Downloads.DISPLAY_NAME, safe);
-                cv.put(android.provider.MediaStore.Downloads.MIME_TYPE, "application/octet-stream");
-                android.net.Uri uri = getContentResolver()
-                        .insert(android.provider.MediaStore.Downloads.EXTERNAL_CONTENT_URI, cv);
-                if (uri != null) {
-                    java.io.OutputStream os = getContentResolver().openOutputStream(uri);
-                    if (os != null) {
-                        os.write(data);
-                        os.close();
-                        foreground("已接收文件 " + safe);
-                        sendLog("file saved: " + safe + " " + data.length + "B");
+            o.put("t", "clip");
+            o.put("a", "value");
+            o.put("text", text == null ? "" : text);
+            if (auto) o.put("auto", true);
+            ws.sendText(o.toString());
+        } catch (Exception ignored) {}
+    }
+
+    private void registerClipboardWatch() {
+        try {
+            final android.content.ClipboardManager cm =
+                    (android.content.ClipboardManager) getSystemService(Context.CLIPBOARD_SERVICE);
+            if (cm == null) return;
+            clipListener = () -> {
+                if (!watching || !registered) return;
+                inputExec.execute(() -> {
+                    String clip = readCurrentDeviceClipboard();
+                    if (clip != null && !clip.isEmpty() && !clip.equals(lastSyncedClip)) {
+                        lastSyncedClip = clip;
+                        pushClipboardValue(clip, true);
                     }
-                }
+                });
+            };
+            cm.addPrimaryClipChangedListener(clipListener);
+        } catch (Exception e) {
+            Log.w(TAG, "registerClipboardWatch failed", e);
+        }
+    }
+
+    private void unregisterClipboardWatch() {
+        try {
+            if (clipListener != null) {
+                android.content.ClipboardManager cm =
+                        (android.content.ClipboardManager) getSystemService(Context.CLIPBOARD_SERVICE);
+                if (cm != null) cm.removePrimaryClipChangedListener(clipListener);
+                clipListener = null;
+            }
+        } catch (Exception ignored) {}
+    }
+
+    private void abortAllTransfers() {
+        for (IncomingTransfer tr : activeTransfers.values()) {
+            try { tr.out.close(); } catch (Exception ignored) {}
+            try {
+                if (tr.mediaUri != null) getContentResolver().delete(tr.mediaUri, null, null);
+                if (tr.legacyFile != null) tr.legacyFile.delete();
+            } catch (Exception ignored) {}
+        }
+        activeTransfers.clear();
+    }
+
+    private void sendFileAck(String id, String name, String action, String target, String errMsg, long written) {
+        if (ws == null || !registered) return;
+        try {
+            JSONObject o = new JSONObject();
+            o.put("t", "file");
+            o.put("a", action);
+            if (id != null && !id.isEmpty()) o.put("id", id);
+            if (name != null) o.put("name", name);
+            if (target != null) o.put("target", target);
+            if (errMsg != null) o.put("msg", errMsg);
+            if (written > 0) o.put("written", written);
+            ws.sendText(o.toString());
+        } catch (Exception ignored) {}
+    }
+
+    private static String guessMimeType(String safeName) {
+        int dot = safeName.lastIndexOf('.');
+        if (dot >= 0 && dot + 1 < safeName.length()) {
+            String ext = safeName.substring(dot + 1).toLowerCase(java.util.Locale.ROOT);
+            String mime = android.webkit.MimeTypeMap.getSingleton().getMimeTypeFromExtension(ext);
+            if (mime != null && !mime.isEmpty()) return mime;
+        }
+        return "application/octet-stream";
+    }
+
+    private IncomingTransfer openDownloadStream(String id, String rawName, boolean targeted, float x, float y) throws Exception {
+        String safe = (rawName == null || rawName.trim().isEmpty() ? "upload.bin" : rawName.trim())
+                .replaceAll("[\\\\/:*?\"<>|]", "_");
+        if (android.os.Build.VERSION.SDK_INT >= 29) {
+            android.content.ContentValues cv = new android.content.ContentValues();
+            cv.put(android.provider.MediaStore.Downloads.DISPLAY_NAME, safe);
+            cv.put(android.provider.MediaStore.Downloads.MIME_TYPE, guessMimeType(safe));
+            cv.put(android.provider.MediaStore.Downloads.IS_PENDING, 1);
+            android.net.Uri uri = getContentResolver()
+                    .insert(android.provider.MediaStore.Downloads.EXTERNAL_CONTENT_URI, cv);
+            if (uri == null) throw new Exception("MediaStore 创建文件失败");
+            java.io.OutputStream os = getContentResolver().openOutputStream(uri);
+            if (os == null) throw new Exception("打开输出流失败");
+            return new IncomingTransfer(id, safe, os, uri, null, targeted, x, y);
+        } else {
+            java.io.File dir = android.os.Environment.getExternalStoragePublicDirectory(
+                    android.os.Environment.DIRECTORY_DOWNLOADS);
+            if (!dir.exists()) dir.mkdirs();
+            java.io.File dest = new java.io.File(dir, safe);
+            return new IncomingTransfer(id, safe, new java.io.FileOutputStream(dest), null, dest, targeted, x, y);
+        }
+    }
+
+    private void finalizeTransfer(IncomingTransfer tr) throws Exception {
+        tr.out.close();
+        if (tr.mediaUri != null && android.os.Build.VERSION.SDK_INT >= 29) {
+            android.content.ContentValues cv = new android.content.ContentValues();
+            cv.put(android.provider.MediaStore.Downloads.IS_PENDING, 0);
+            getContentResolver().update(tr.mediaUri, cv, null, null);
+        }
+        String targetDesc = "Download/" + tr.safeName;
+        // 若为拖放目标坐标投递，先将文件 URI 写入系统剪贴板，再激活落点控件并尝试直接粘贴到目标位置
+        if (tr.targeted) {
+            final float tx = tr.x, ty = tr.y;
+            if (tr.mediaUri != null) {
+                handler.post(() -> {
+                    try {
+                        android.content.ClipboardManager cm =
+                                (android.content.ClipboardManager) getSystemService(Context.CLIPBOARD_SERVICE);
+                        if (cm != null) {
+                            cm.setPrimaryClip(android.content.ClipData.newUri(
+                                    getContentResolver(), tr.safeName, tr.mediaUri));
+                        }
+                    } catch (Exception ignored) {}
+                });
+            }
+            if (Root.available()) {
+                inputExec.execute(() -> {
+                    ensureAwake();
+                    dispatchRootTouch("click", tx, ty);
+                    try { Thread.sleep(120); } catch (InterruptedException ignored) {}
+                    RootInput.key("ctrl+v");
+                });
             } else {
-                java.io.File dir = new java.io.File(
-                        android.os.Environment.getExternalStoragePublicDirectory(
-                                android.os.Environment.DIRECTORY_DOWNLOADS), "");
-                if (!dir.exists()) dir.mkdirs();
-                java.io.FileOutputStream fo = new java.io.FileOutputStream(new java.io.File(dir, safe));
-                fo.write(data);
-                fo.close();
-                foreground("已接收文件 " + safe);
+                InjectService i = InjectService.get();
+                if (i != null) {
+                    dispatchA11yTouch(i, "click", tx, ty);
+                    handler.postDelayed(() -> dispatchKey("ctrl+v"), 130);
+                }
+            }
+            targetDesc = "Download/" + tr.safeName + "（已投递至目标落点）";
+        }
+        foreground("已接收文件 " + tr.safeName);
+        sendLog("file saved: " + tr.safeName + " " + tr.written + "B");
+        sendFileAck(tr.id, tr.safeName, "saved", targetDesc, null, tr.written);
+    }
+
+    /** 支持单帧（兼容旧控制端）与 begin/chunk/end 分片流式上传及目标落点投递。 */
+    private void handleIncomingFile(JSONObject m) {
+        String action = m.optString("a", "");
+        String id = m.optString("id", "");
+        String name = m.optString("name", "upload.bin");
+        boolean targeted = m.optBoolean("targeted", false) || (m.has("x") && m.has("y"));
+        float x = (float) m.optDouble("x", 0.5);
+        float y = (float) m.optDouble("y", 0.5);
+
+        try {
+            if (action.isEmpty() || "put".equals(action)) {
+                byte[] data = android.util.Base64.decode(m.optString("data", ""), android.util.Base64.DEFAULT);
+                IncomingTransfer tr = openDownloadStream(id, name, targeted, x, y);
+                tr.out.write(data);
+                tr.written = data.length;
+                finalizeTransfer(tr);
+            } else if ("begin".equals(action)) {
+                if (id.isEmpty()) return;
+                IncomingTransfer prev = activeTransfers.remove(id);
+                if (prev != null) {
+                    try { prev.out.close(); } catch (Exception ignored) {}
+                }
+                IncomingTransfer tr = openDownloadStream(id, name, targeted, x, y);
+                activeTransfers.put(id, tr);
+            } else if ("chunk".equals(action)) {
+                IncomingTransfer tr = activeTransfers.get(id);
+                if (tr == null) return;
+                byte[] chunk = android.util.Base64.decode(m.optString("data", ""), android.util.Base64.DEFAULT);
+                tr.out.write(chunk);
+                tr.written += chunk.length;
+                if (m.optBoolean("ack", false)) {
+                    sendFileAck(id, tr.safeName, "ack", null, null, tr.written);
+                }
+            } else if ("end".equals(action)) {
+                IncomingTransfer tr = activeTransfers.remove(id);
+                if (tr == null) return;
+                finalizeTransfer(tr);
+            } else if ("abort".equals(action)) {
+                IncomingTransfer tr = activeTransfers.remove(id);
+                if (tr != null) {
+                    try { tr.out.close(); } catch (Exception ignored) {}
+                    try {
+                        if (tr.mediaUri != null) getContentResolver().delete(tr.mediaUri, null, null);
+                        if (tr.legacyFile != null) tr.legacyFile.delete();
+                    } catch (Exception ignored) {}
+                }
             }
         } catch (Exception e) {
+            IncomingTransfer tr = id.isEmpty() ? null : activeTransfers.remove(id);
+            if (tr != null) {
+                try { tr.out.close(); } catch (Exception ignored) {}
+            }
             Log.w(TAG, "save file failed", e);
             sendLog("file save failed: " + e.getMessage());
+            sendFileAck(id, name, "error", null, e.getMessage(), 0);
         }
     }
 

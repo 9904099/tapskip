@@ -2,7 +2,8 @@
 # Build every test artifact for one TapSkip release into out/release/.
 # Used by .github/workflows/release.yml and runnable locally:
 #
-#   VERSION=2.0.0-beta.1 PADRELAY_DIR=../padrelay bash scripts/release.sh
+#   VERSION=2.0.0-beta.1 bash scripts/release.sh
+#   (defaults to PADRELAY_DIR=./padrelay)
 #
 # Artifacts
 #   TapSkip-Desktop-<ver>-windows-x64.exe       Windows PC client (this repo)

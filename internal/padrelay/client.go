@@ -6,6 +6,7 @@ package padrelay
 import (
 	"bytes"
 	"context"
+	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -162,6 +163,25 @@ func (c *Client) Login(ctx context.Context, username, password string) error {
 	return nil
 }
 
+// Resume attaches an already-issued valid PadRelay session token and verifies
+// it against /api/devices.
+func (c *Client) Resume(ctx context.Context, username, session string) ([]Device, error) {
+	session = strings.TrimSpace(session)
+	username = strings.TrimSpace(username)
+	if session == "" {
+		return nil, errors.New("会话无效")
+	}
+	c.session = session
+	c.username = username
+	devices, err := c.Devices(ctx)
+	if err != nil {
+		c.session = ""
+		c.username = ""
+		return nil, err
+	}
+	return devices, nil
+}
+
 // Devices returns devices owned by the logged-in PadRelay account.
 func (c *Client) Devices(ctx context.Context) ([]Device, error) {
 	if c.session == "" {
@@ -211,6 +231,43 @@ func (c *Client) consoleURL(deviceID string, snapshot bool) (string, error) {
 		q.Set("mode", "snap")
 	}
 	return c.endpoint("/console?") + q.Encode(), nil
+}
+
+// FetchSnapshotDataURL fetches a live device preview thumbnail as a data: URL
+// without holding caller mutexes during the relay round-trip.
+func FetchSnapshotDataURL(ctx context.Context, server, session, deviceID string) (string, error) {
+	server = strings.TrimRight(strings.TrimSpace(server), "/")
+	deviceID = strings.TrimSpace(deviceID)
+	if server == "" || session == "" || deviceID == "" || len(deviceID) > 128 {
+		return "", errors.New("快照参数无效")
+	}
+	q := url.Values{}
+	q.Set("id", deviceID)
+	q.Set("r", "1")
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, server+"/api/snapshot?"+q.Encode(), nil)
+	if err != nil {
+		return "", err
+	}
+	req.Header.Set("Authorization", "Bearer "+session)
+	client := &http.Client{Timeout: 6 * time.Second}
+	res, err := client.Do(req)
+	if err != nil {
+		return "", err
+	}
+	defer res.Body.Close()
+	if res.StatusCode != http.StatusOK {
+		return "", fmt.Errorf("快照状态 %d", res.StatusCode)
+	}
+	const maxSnap = 4 << 20
+	raw, err := io.ReadAll(io.LimitReader(res.Body, maxSnap+1))
+	if err != nil || len(raw) == 0 || len(raw) > maxSnap {
+		return "", errors.New("快照数据无效")
+	}
+	ct := strings.ToLower(strings.TrimSpace(strings.Split(res.Header.Get("Content-Type"), ";")[0]))
+	if !strings.HasPrefix(ct, "image/") {
+		ct = "image/jpeg"
+	}
+	return "data:" + ct + ";base64," + base64.StdEncoding.EncodeToString(raw), nil
 }
 
 // Logout clears local credentials and asks the old relay to end the session.

@@ -67,17 +67,25 @@ try {
     device.addEventListener('open', resolve, { once: true })
     device.addEventListener('error', reject, { once: true })
   })
+  let currentSnap = TINY_JPG
   const registered = new Promise((resolve) => {
     device.addEventListener('message', (ev) => {
       const m = JSON.parse(String(ev.data))
       if (m.t === 'registered') resolve()
-      else if (m.t === 'cmd' && m.c === 'snapshot') device.send(JSON.stringify({ t: 'snapshot', jpg: TINY_JPG }))
-      else received.push(m)
+      else if (m.t === 'cmd' && m.c === 'snapshot') device.send(JSON.stringify({ t: 'snapshot', jpg: currentSnap }))
+      else {
+        received.push(m)
+        if (m.t === 'file' && m.a === 'chunk' && m.ack) {
+          device.send(JSON.stringify({ t: 'file', a: 'ack', id: m.id, written: 128 }))
+        } else if (m.t === 'file' && m.a === 'end') {
+          device.send(JSON.stringify({ t: 'file', a: 'saved', id: m.id, name: '拖拽合同.txt', target: 'C:\\Project\\拖拽合同.txt' }))
+        }
+      }
     })
   })
   device.send(JSON.stringify({
     t: 'register', id: 'pc-desk-test', name: '测试台式机', width: 1280, height: 720,
-    rooted: false, caps: ['touch', 'snapshot'],
+    rooted: false, caps: ['touch', 'snapshot', 'clip', 'file'],
   }))
   await registered
   device.send(JSON.stringify({ t: 'snapshot', jpg: TINY_JPG }))
@@ -186,9 +194,189 @@ try {
   await page.click('#vkSendEnter')
   await waitMsg((m) => m.t === 'text' && m.text === '你好 TapSkip', 'Chinese text bar')
   await waitMsg((m) => m.t === 'key' && m.k === 'enter', 'send+enter key')
+  await page.click('#vkClose')
+
+  // 6. Bidirectional Clipboard Sync (console paste -> device clip.set, device clip.value -> console).
+  received.length = 0
+  await page.evaluate(() => {
+    const dt = new DataTransfer()
+    dt.setData('text/plain', '跨端双向剪贴板测试 123')
+    window.dispatchEvent(new ClipboardEvent('paste', { clipboardData: dt, bubbles: true, cancelable: true }))
+  })
+  await waitMsg((m) => m.t === 'clip' && m.a === 'set' && m.text === '跨端双向剪贴板测试 123', 'paste clip sync to device')
+
+  // 7. Targeted File Drag-and-Drop onto remote coordinates (0.78, 0.34).
+  // Render a 640×360 (16:9) snapshot so naturalWidth/naturalHeight and drawnRect() have sub-percent precision across snapshot polls.
+  currentSnap = await page.evaluate(async () => {
+    const c = document.createElement('canvas')
+    c.width = 640
+    c.height = 360
+    const ctx = c.getContext('2d')
+    ctx.fillStyle = '#1d3557'
+    ctx.fillRect(0, 0, 640, 360)
+    const dataUrl = c.toDataURL('image/jpeg', 0.8)
+    const img = document.getElementById('snapImg')
+    img.src = dataUrl
+    await img.decode()
+    return dataUrl.split(',')[1]
+  })
+  device.send(JSON.stringify({ t: 'snapshot', jpg: currentSnap }))
+  const dropBox = await page.locator('#snapImg').boundingBox()
+  const dropClientX = dropBox.x + dropBox.width * 0.78
+  const dropClientY = dropBox.y + dropBox.height * 0.34
+  received.length = 0
+  const pinLabel = await page.evaluate(({ cx, cy }) => {
+    const st = document.getElementById('stage')
+    const dt = new DataTransfer()
+    dt.items.add(new File(['合同正文：按目标坐标精准落盘'], '拖拽合同.txt', { type: 'text/plain' }))
+    st.dispatchEvent(new DragEvent('dragenter', { dataTransfer: dt, clientX: cx, clientY: cy, bubbles: true, cancelable: true }))
+    st.dispatchEvent(new DragEvent('dragover', { dataTransfer: dt, clientX: cx, clientY: cy, bubbles: true, cancelable: true }))
+    const label = document.getElementById('dropPin')?.textContent || ''
+    const active = st.classList.contains('dropping')
+    st.dispatchEvent(new DragEvent('drop', { dataTransfer: dt, clientX: cx, clientY: cy, bubbles: true, cancelable: true }))
+    return { active, label, cleared: !st.classList.contains('dropping') }
+  }, { cx: dropClientX, cy: dropClientY })
+  assert(pinLabel.active && pinLabel.cleared, `stage dropping state mismatch: ${JSON.stringify(pinLabel)}`)
+  assert(pinLabel.label.includes('998') || pinLabel.label.includes('松开投递到此处'), `dropPin label mismatch: ${pinLabel.label}`)
+
+  const fBegin = await waitMsg((m) => m.t === 'file' && m.a === 'begin' && m.name === '拖拽合同.txt', 'targeted file begin')
+  assert.equal(fBegin.targeted, true, 'file begin must mark targeted=true')
+  assert(Math.abs(fBegin.x - 0.78) < 0.03 && Math.abs(fBegin.y - 0.34) < 0.03, `file begin coords off: ${JSON.stringify(fBegin)}`)
+  await waitMsg((m) => m.t === 'file' && m.a === 'chunk' && m.id === fBegin.id, 'targeted file chunk')
+  const fEnd = await waitMsg((m) => m.t === 'file' && m.a === 'end' && m.id === fBegin.id, 'targeted file end')
+  assert.equal(fEnd.targeted, true, 'file end must mark targeted=true')
+  assert(Math.abs(fEnd.x - 0.78) < 0.03 && Math.abs(fEnd.y - 0.34) < 0.03, `file end coords off: ${JSON.stringify(fEnd)}`)
+  await sleep(120)
+  const toastText = await page.textContent('#toast')
+  assert(toastText.includes('C:\\Project\\拖拽合同.txt'), `expected target toast, got: ${toastText}`)
+
+  // 8. Android split-screen native file drop bridge (__padrelayAndroidDropBegin/Chunk/End).
+  received.length = 0
+  const andX = dropBox.x + dropBox.width * 0.22
+  const andY = dropBox.y + dropBox.height * 0.66
+  await page.evaluate(({ cx, cy }) => {
+    window.__padrelayAndroidDropBegin('ad_test_1', '平板拖入图.png', 4, cx, cy)
+    window.__padrelayAndroidDropChunk('ad_test_1', btoa('PNG!'))
+    window.__padrelayAndroidDropEnd('ad_test_1')
+  }, { cx: andX, cy: andY })
+  const aBegin = await waitMsg((m) => m.t === 'file' && m.a === 'begin' && m.id === 'ad_test_1', 'android native drop begin')
+  assert.equal(aBegin.targeted, true)
+  assert(Math.abs(aBegin.x - 0.22) < 0.03 && Math.abs(aBegin.y - 0.66) < 0.03, `android drop coords off: ${JSON.stringify(aBegin)}`)
+
+  // 9. Mobile Dock nav-key priority + Smart Bento Wall symmetry + anti-flap DOM stability.
+  const openExtraDevice = async (info, snapJpg) => {
+    const ws = new WebSocket(`ws://127.0.0.1:${port}/ws/device?s=${encodeURIComponent(login.session)}`)
+    await new Promise((resolve, reject) => {
+      ws.addEventListener('open', resolve, { once: true })
+      ws.addEventListener('error', reject, { once: true })
+    })
+    const regDone = new Promise((resolve) => {
+      ws.addEventListener('message', (ev) => {
+        const m = JSON.parse(String(ev.data))
+        if (m.t === 'registered') resolve()
+        else if (m.t === 'cmd' && m.c === 'snapshot') ws.send(JSON.stringify({ t: 'snapshot', jpg: snapJpg }))
+      })
+    })
+    ws.send(JSON.stringify({ t: 'register', rooted: false, caps: ['touch', 'snapshot'], ...info }))
+    await regDone
+    ws.send(JSON.stringify({ t: 'snapshot', jpg: snapJpg }))
+    return ws
+  }
+  let tabWs = await openExtraDevice({ id: 'tab-11-demo', name: 'Tablet 11', width: 1280, height: 800 }, currentSnap)
+  let phoneWs = await openExtraDevice({ id: 'phone-m1-demo', name: 'Phone M1', width: 1080, height: 2248 }, TINY_JPG)
+  let phone2Ws = null
+  try {
+    // Desktop wall symmetry check: landscape (span 2) and portrait (span 1) cards share identical row height.
+    await page.click('#btnDetach')
+    await page.locator('#devWall.on .wcard[data-id="phone-m1-demo"]').waitFor()
+    const deskBoxes = await page.evaluate(() => {
+      const ids = Array.from(document.querySelectorAll('#devWall .wcard')).map((el) => el.getAttribute('data-id'))
+      const pc = document.querySelector('#devWall .wcard[data-id="pc-desk-test"]').getBoundingClientRect()
+      const ph = document.querySelector('#devWall .wcard[data-id="phone-m1-demo"]').getBoundingClientRect()
+      return { ids, pcH: pc.height, phH: ph.height }
+    })
+    assert.deepEqual(deskBoxes.ids, ['pc-desk-test', 'tab-11-demo', 'phone-m1-demo'], 'deterministic PC -> tablet -> phone order')
+    assert(Math.abs(deskBoxes.pcH - deskBoxes.phH) <= 1, `desktop wall row heights must match: ${JSON.stringify(deskBoxes)}`)
+
+    // Mobile portrait context: check dock front 3 buttons + uniform Bento rows + transient disconnect stability.
+    const mCtx = await browser.newContext({
+      viewport: { width: 390, height: 844 },
+      userAgent: 'Mozilla/5.0 (Linux; Android 14; Mobile) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Mobile Safari/537.36',
+      hasTouch: true,
+      isMobile: true,
+    })
+    const mPage = await mCtx.newPage()
+    const mErrors = []
+    mPage.on('pageerror', (e) => mErrors.push(String(e)))
+    await mPage.goto(`${base}/console?s=${encodeURIComponent(login.session)}`)
+    await mPage.locator('#devWall.on .wcard[data-id="phone-m1-demo"] img[data-ready="1"]').waitFor({ timeout: 6000 })
+
+    const dockLabels = await mPage.evaluate(() =>
+      Array.from(document.querySelectorAll('.dock button span')).map((s) => s.textContent.trim())
+    )
+    assert.deepEqual(dockLabels.slice(0, 3), ['返回', '主页', '多任务'], `phone 3 nav keys must lead dock: ${JSON.stringify(dockLabels)}`)
+
+    const mLayout3 = await mPage.evaluate(() => {
+      const wall = document.getElementById('devWall').getBoundingClientRect()
+      const innerW = wall.width - 24
+      const halfW = (innerW - 11) / 2
+      return Array.from(document.querySelectorAll('#devWall .wcard')).map((c, idx) => {
+        c.dataset.probeToken = 'keep_' + idx
+        const r = c.getBoundingClientRect()
+        return { id: c.getAttribute('data-id'), land: c.classList.contains('land'), w: r.width, h: r.height, innerW, halfW }
+      })
+    })
+    assert.deepEqual(mLayout3.map((x) => x.id), ['pc-desk-test', 'tab-11-demo', 'phone-m1-demo'])
+    for (const row of mLayout3) {
+      const wantW = row.land ? row.innerW : row.halfW
+      assert(Math.abs(row.w - wantW) < 4, `mobile card width must match uniform landscape/portrait grid slot: ${JSON.stringify(row)}`)
+    }
+    const miBefore = mLayout3[2]
+
+    // Transient disconnect of phone-m1-demo (simulating Android Doze 2s WS flap): card must NOT vanish, jump, or lose DOM node.
+    phoneWs.close()
+    await mPage.locator('#devWall.on .wcard[data-id="phone-m1-demo"].offline').waitFor({ timeout: 4000 })
+    const duringFlap = await mPage.evaluate(() =>
+      Array.from(document.querySelectorAll('#devWall .wcard')).map((c) => ({
+        id: c.getAttribute('data-id'),
+        token: c.dataset.probeToken,
+        offline: c.classList.contains('offline'),
+        ready: c.querySelector('img')?.getAttribute('data-ready'),
+      }))
+    )
+    assert.deepEqual(duringFlap.map((x) => x.id), ['pc-desk-test', 'tab-11-demo', 'phone-m1-demo'], 'card must stay in slot during flap')
+    assert.deepEqual(duringFlap.map((x) => x.token), ['keep_0', 'keep_1', 'keep_2'], 'DOM nodes must be preserved in place')
+    assert.equal(duringFlap[2].offline, true, 'flapped device marked offline in place')
+    assert.equal(duringFlap[2].ready, '1', 'thumbnail preserved across flap')
+
+    // Reconnect phone-m1-demo + add portrait phone with earlier alphabetical name:
+    // portrait cards must NOT morph dimensions between odd/even counts, and existing slots must NOT jump!
+    phoneWs = await openExtraDevice({ id: 'phone-m1-demo', name: 'Phone M1', width: 1080, height: 2248 }, TINY_JPG)
+    phone2Ws = await openExtraDevice({ id: '01-phone-late', name: '01 Phone Late', width: 574, height: 1280 }, TINY_JPG)
+    await mPage.locator('#devWall.on .wcard[data-id="01-phone-late"]').waitFor()
+    const pairBoxes = await mPage.evaluate(() => {
+      const ids = Array.from(document.querySelectorAll('#devWall .wcard')).map((c) => c.getAttribute('data-id'))
+      const a = document.querySelector('#devWall .wcard[data-id="phone-m1-demo"]').getBoundingClientRect()
+      const b = document.querySelector('#devWall .wcard[data-id="01-phone-late"]').getBoundingClientRect()
+      return { ids, aTop: a.top, bTop: b.top, aH: a.height, bH: b.height, aW: a.width, bW: b.width }
+    })
+    assert.deepEqual(pairBoxes.ids, ['pc-desk-test', 'tab-11-demo', 'phone-m1-demo', '01-phone-late'],
+      'mid-session newcomer must append after pinned portrait slot instead of shifting existing phone card')
+    assert(Math.abs(pairBoxes.aW - miBefore.w) <= 1 && Math.abs(pairBoxes.aH - miBefore.h) <= 1,
+      `portrait phone card must never morph dimensions when portrait count changes: before=${JSON.stringify(miBefore)} after=${JSON.stringify(pairBoxes)}`)
+    assert(Math.abs(pairBoxes.aTop - pairBoxes.bTop) <= 1 && Math.abs(pairBoxes.aH - pairBoxes.bH) <= 1,
+      `paired portrait phones must sit side-by-side with identical height: ${JSON.stringify(pairBoxes)}`)
+
+    assert.deepEqual(mErrors, [])
+    await mCtx.close()
+  } finally {
+    try { tabWs?.close() } catch {}
+    try { phoneWs?.close() } catch {}
+    try { phone2Ws?.close() } catch {}
+  }
 
   assert.deepEqual(errors, [])
-  console.log('PASS console interactions: zoom (150% + coords), Mouse Pad (move/dbl/mid/right/dragLock/wheel), remote pinch, Virtual Keyboard (sticky Ctrl+C, Shift !, Fn F5, Chinese IME)')
+  console.log('PASS console interactions: zoom (150% + coords), Mouse Pad, remote pinch, Virtual Keyboard, bidirectional clipboard, targeted file drag-and-drop (PC + Android bridge), mobile dock nav priority & stable Bento wall')
 } finally {
   try { device?.close() } catch {}
   await browser?.close()

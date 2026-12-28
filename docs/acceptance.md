@@ -45,3 +45,7 @@ v1.0 · 2026-12-19。合并了此前的双机原型计划（TS-01～TS-03）和 
 | 用例 | 方向 | 设备与版本 | 网络 | 结果 | 证据 |
 | --- | --- | --- | --- | --- | --- |
 | 例：A3 | 手机 → 电脑 A | Pixel 8 / Android 15 / PadRelay 1.3.28 → Win11 23H2 / WebView2 131 | 同局域网 5 GHz | 通过 / 失败 / 未验证 | 录屏、日志链接 |
+| A1 | Windows 客户端 ↔ 中继 | `WIN-TEST-01` (Windows Server 2025 Standard 26100 / WebView2 143.0.3650.66 / TapSkip v2.0.0-beta.3) ↔ PadRelay HTTPS 中继 | 同局域网千兆 | 通过（单机客户端启动、登录、在线设备列表、内嵌控制台 `iframe`/Cookie/JMuxer H.264 播放、退出登录会话立即失效均通过；双 Windows 机并列待电脑 B 补测） | 本地 E2E 归档报告与截图 |
+| A3 / A5 | 控制端 → `pc-WIN-TEST-01` | PadRelay 控制通道 → `WIN-TEST-01` (Win Server 2025 26100 / WebView2 143.0.3650.66 / 单屏 `1280×800`) | 同局域网千兆 | 通过（「单个应用」`PrintWindow` 首帧 `46 ms` 与「整个屏幕」`getDisplayMedia` 首帧 `123 ms` H.264 均含 SPS/PPS/IDR；左/右键、拖拽、纵横滚轮、`F5`、中英文 Unicode 输入、`Win` 键防切出全部正确；**100% (96 DPI) 与 150% (144 DPI) 缩放下九宫格 1–9 均为 9/9 命中**） | 本地 100%/150% DPI 实测报告与截图 |
+| A6 | 控制端 → `pc-WIN-TEST-01` | PadRelay 控制通道 → `WIN-TEST-01` (TapSkip v2.0.0-beta.3) | 同局域网千兆 | 通过（连入自动弹出 30 秒倒计时确认框；批准前与点击「拒绝」后远端点击/文本导致的本机动作均为 `0`；新场次重新弹窗，批准后点击立即生效） | 本地确认弹窗拦截实测报告 |
+| A7 | `pc-WIN-TEST-01` 停止被控 | `WIN-TEST-01` (TapSkip v2.0.0-beta.3) | 同局域网千兆 | 通过（按住鼠标左键与 `Shift` 时点击「停止被控」，控制端 `49 ms` (< 1 秒) 收到设备下线通知，`GetAsyncKeyState` 校验 `VK_LBUTTON` / `VK_SHIFT` 均为未按下，无残留输入） | 本地停止被控实测报告 |

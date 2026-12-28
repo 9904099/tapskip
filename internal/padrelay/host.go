@@ -67,25 +67,31 @@ type HostOptions struct {
 // Host is a registered PadRelay device connection. It publishes video or JPEG
 // snapshots and applies old control messages through TapSkip's native input.
 type Host struct {
-	conn      *websocket.Conn
-	onSignal  func(HostSignal)
-	h264      bool
-	autoAllow bool
-	allowed   bool
-	dropped   int
-	writeMu   sync.Mutex
-	mu        sync.Mutex
-	closed    bool
-	stopped   bool
-	watching  bool
-	lastSnap  string
-	done      chan struct{}
-	closeOnce sync.Once
+	conn           *websocket.Conn
+	onSignal       func(HostSignal)
+	h264           bool
+	autoAllow      bool
+	allowed        bool
+	dropped        int
+	writeMu        sync.Mutex
+	mu             sync.Mutex
+	closed         bool
+	stopped        bool
+	watching       bool
+	lastSnap       string
+	done           chan struct{}
+	closeOnce      sync.Once
+	transferMu     sync.Mutex
+	files          map[string]*incomingFile
+	stageDir       string
+	lastClipSeq    uint32
+	lastSyncedClip string
+	deliverCh      chan queuedDelivery
 }
 
 // Capabilities returns the PadRelay caps announced for these options.
 func (o HostOptions) Capabilities() []string {
-	caps := []string{"touch", "snapshot"}
+	caps := []string{"touch", "snapshot", "clip", "file"}
 	if o.H264 {
 		caps = append([]string{"h264", "h264-au"}, caps...)
 	}
@@ -129,8 +135,9 @@ func (c *Client) StartHost(ctx context.Context, options HostOptions) (*Host, err
 		}
 		return nil, fmt.Errorf("连接 PadRelay 设备通道失败: %w", err)
 	}
+	conn.SetReadLimit(32 << 20)
 	h := &Host{conn: conn, onSignal: options.OnSignal, h264: options.H264, autoAllow: options.AutoAllow,
-		done: make(chan struct{})}
+		done: make(chan struct{}), deliverCh: make(chan queuedDelivery, 16)}
 	register := map[string]any{
 		"t":      "register",
 		"id":     options.ID,
@@ -164,6 +171,8 @@ func (c *Client) StartHost(ctx context.Context, options HostOptions) (*Host, err
 			_ = conn.SetReadDeadline(time.Time{})
 			go h.loop()
 			go h.heartbeat()
+			go h.watchClipboard()
+			go h.deliveryWorker()
 			return h, nil
 		case "error":
 			h.close(nil)
@@ -204,6 +213,7 @@ func (h *Host) Allow(allow bool) error {
 	h.allowed = allow
 	h.mu.Unlock()
 	if !allow {
+		h.abortAllFiles(false)
 		_ = native.Release()
 	}
 	return nil
@@ -377,6 +387,7 @@ func (h *Host) handleControl(message map[string]any) {
 		}
 	case "stop":
 		h.setWatching(false)
+		h.abortAllFiles(false)
 		_ = native.Release()
 		h.signal(HostSignal{Type: SignalStop})
 	case "keyframe":
@@ -398,7 +409,7 @@ func (h *Host) handleControl(message map[string]any) {
 			h.sendLastSnapshot()
 			h.signal(HostSignal{Type: SignalSnapshot})
 		}
-	case "touch", "text", "scroll2", "pinch", "key":
+	case "touch", "text", "scroll2", "pinch", "key", "clip", "file":
 		if h.inputAllowed() {
 			h.applyInput(message)
 		}
@@ -431,6 +442,10 @@ func (h *Host) applyInput(message map[string]any) {
 		handlePinch(message)
 	case "key":
 		handleKeyMessage(message)
+	case "clip":
+		h.handleClip(message)
+	case "file":
+		h.handleFile(message)
 	}
 }
 
@@ -649,6 +664,7 @@ func (h *Host) close(cause error) {
 		stopped := h.stopped
 		h.mu.Unlock()
 		_ = h.conn.Close()
+		h.abortAllFiles(true)
 		_ = native.Release()
 		if !stopped && cause != nil && h.onSignal != nil {
 			h.onSignal(HostSignal{Type: SignalClosed, Error: "被控连接已断开: " + cause.Error()})

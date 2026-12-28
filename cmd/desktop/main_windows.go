@@ -3,10 +3,15 @@ package main
 import (
 	"context"
 	"embed"
+	"encoding/base64"
+	"encoding/json"
 	"errors"
+	"io"
 	"io/fs"
 	"log"
 	"net/http"
+	"os"
+	"path/filepath"
 	"strconv"
 	"sync"
 	"time"
@@ -28,12 +33,29 @@ var version = "2.0.0-dev"
 // Desktop is bound into the Wails window. It owns the PadRelay session and the
 // optional host (being-controlled) connection; the window only sees summaries.
 type Desktop struct {
-	ctx          context.Context
-	mu           sync.Mutex
-	closed       bool
-	padrelay     *padrelay.Client
-	host         *padrelay.Host
-	windowHandle uint64
+	ctx              context.Context
+	mu               sync.Mutex
+	closed           bool
+	padrelay         *padrelay.Client
+	host             *padrelay.Host
+	windowHandle     uint64
+	clipMu           sync.Mutex
+	allowedClipFiles map[string]int64
+}
+
+// ClipboardFileInfo summarizes one file currently copied on the local OS clipboard.
+type ClipboardFileInfo struct {
+	Name string `json:"name"`
+	Path string `json:"path"`
+	Size int64  `json:"size"`
+}
+
+// ClipboardSnapshot reports local OS clipboard changes (text or copied files).
+type ClipboardSnapshot struct {
+	Seq       uint32              `json:"seq"`
+	Unchanged bool                `json:"unchanged"`
+	Text      string              `json:"text"`
+	Files     []ClipboardFileInfo `json:"files,omitempty"`
 }
 
 // PadRelayView is the non-secret state exposed to the PC client window.
@@ -43,6 +65,57 @@ type PadRelayView struct {
 	Server   string            `json:"server"`
 	LocalID  string            `json:"localId"`
 	Devices  []padrelay.Device `json:"devices"`
+}
+
+// PadRelayRestoreView reports whether a persisted local session was restored on startup.
+type PadRelayRestoreView struct {
+	Restored       bool         `json:"restored"`
+	AutoHostScreen bool         `json:"autoHostScreen"`
+	View           PadRelayView `json:"view"`
+}
+
+type persistedSession struct {
+	Server         string `json:"server"`
+	Username       string `json:"username"`
+	Session        string `json:"session"`
+	AutoHostScreen bool   `json:"autoHostScreen,omitempty"`
+}
+
+func sessionStorePath() string {
+	dir, err := os.UserConfigDir()
+	if err != nil || dir == "" {
+		return ""
+	}
+	return filepath.Join(dir, "TapSkip", "session.json")
+}
+
+func writePersistedSession(server, username, session string) {
+	p := sessionStorePath()
+	if p == "" || server == "" || session == "" {
+		return
+	}
+	var existing persistedSession
+	if raw, err := os.ReadFile(p); err == nil {
+		_ = json.Unmarshal(raw, &existing)
+	}
+	next := persistedSession{
+		Server:         server,
+		Username:       username,
+		Session:        session,
+		AutoHostScreen: existing.AutoHostScreen,
+	}
+	if err := os.MkdirAll(filepath.Dir(p), 0o700); err != nil {
+		return
+	}
+	if raw, err := json.Marshal(next); err == nil {
+		_ = os.WriteFile(p, raw, 0o600)
+	}
+}
+
+func clearPersistedSession() {
+	if p := sessionStorePath(); p != "" {
+		_ = os.Remove(p)
+	}
 }
 
 // HostStartRequest describes the screen the user shared. Width/Height are the
@@ -155,6 +228,53 @@ func (d *Desktop) PadRelayLogin(server, username, password string) (PadRelayView
 		return PadRelayView{}, err
 	}
 	d.padrelay = client
+	writePersistedSession(client.Server(), client.Username(), client.Session())
+	localID, _ := desktopHostIdentity()
+	return PadRelayView{Username: client.Username(), Server: client.Server(), LocalID: localID, Devices: devices}, nil
+}
+
+// PadRelayTryRestore restores a previously saved session token on client startup.
+func (d *Desktop) PadRelayTryRestore() PadRelayRestoreView {
+	p := sessionStorePath()
+	if p == "" {
+		return PadRelayRestoreView{}
+	}
+	raw, err := os.ReadFile(p)
+	if err != nil {
+		return PadRelayRestoreView{}
+	}
+	var saved persistedSession
+	if json.Unmarshal(raw, &saved) != nil || saved.Server == "" || saved.Session == "" {
+		return PadRelayRestoreView{}
+	}
+	view, err := d.PadRelayResume(saved.Server, saved.Username, saved.Session)
+	if err != nil {
+		return PadRelayRestoreView{}
+	}
+	return PadRelayRestoreView{
+		Restored:       true,
+		AutoHostScreen: saved.AutoHostScreen,
+		View:           view,
+	}
+}
+
+// PadRelayResume restores an active PadRelay session token and returns online devices.
+func (d *Desktop) PadRelayResume(server, username, session string) (PadRelayView, error) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	if d.closed {
+		return PadRelayView{}, errors.New("客户端已关闭")
+	}
+	d.stopHostLocked()
+	client, err := padrelay.New(server)
+	if err != nil {
+		return PadRelayView{}, err
+	}
+	devices, err := client.Resume(context.Background(), username, session)
+	if err != nil {
+		return PadRelayView{}, err
+	}
+	d.padrelay = client
 	localID, _ := desktopHostIdentity()
 	return PadRelayView{Username: client.Username(), Server: client.Server(), LocalID: localID, Devices: devices}, nil
 }
@@ -192,6 +312,22 @@ func (d *Desktop) PadRelayConsole(deviceID string, snapshot bool) (string, error
 		return d.padrelay.ConsoleSnapshotURL(deviceID)
 	}
 	return d.padrelay.ConsoleURL(deviceID)
+}
+
+// PadRelaySnapshot returns a live JPEG/PNG preview data URL for a device card
+// without holding d.mu across the network request.
+func (d *Desktop) PadRelaySnapshot(deviceID string) (string, error) {
+	d.mu.Lock()
+	if d.closed || d.padrelay == nil {
+		d.mu.Unlock()
+		return "", errors.New("请先登录中继服务器")
+	}
+	server := d.padrelay.Server()
+	session := d.padrelay.Session()
+	d.mu.Unlock()
+	ctx, cancel := context.WithTimeout(context.Background(), 6*time.Second)
+	defer cancel()
+	return padrelay.FetchSnapshotDataURL(ctx, server, session, deviceID)
 }
 
 // PadRelayHostStart registers this PC as a PadRelay 1.x device for the screen
@@ -428,6 +564,89 @@ func (d *Desktop) PadRelayHostStop() error {
 	return host.Stop()
 }
 
+// GetClipboardText reads plain text from the local Windows clipboard so the
+// embedded controller iframe can sync clipboard content without cross-origin
+// browser permission prompts.
+func (d *Desktop) GetClipboardText() (string, error) {
+	return native.GetClipboardText()
+}
+
+// SetClipboardText writes plain text from the remote device into the local
+// Windows clipboard.
+func (d *Desktop) SetClipboardText(text string) error {
+	return native.SetClipboardText(text)
+}
+
+// GetClipboardSnapshot performs low-overhead OS clipboard change detection and
+// returns either plain text or copied file descriptors (CF_HDROP).
+func (d *Desktop) GetClipboardSnapshot(lastSeq uint32) (ClipboardSnapshot, error) {
+	seq := native.ClipboardSeq()
+	if lastSeq != 0 && seq == lastSeq {
+		return ClipboardSnapshot{Seq: seq, Unchanged: true}, nil
+	}
+	paths, _ := native.GetClipboardFiles()
+	if len(paths) > 0 {
+		allowed := make(map[string]int64, len(paths))
+		var list []ClipboardFileInfo
+		const maxFile = 512 << 20
+		for _, p := range paths {
+			clean := filepath.Clean(p)
+			st, err := os.Stat(clean)
+			if err != nil || st.IsDir() || st.Size() < 0 || st.Size() > maxFile {
+				continue
+			}
+			allowed[clean] = st.Size()
+			list = append(list, ClipboardFileInfo{
+				Name: filepath.Base(clean),
+				Path: clean,
+				Size: st.Size(),
+			})
+		}
+		d.clipMu.Lock()
+		d.allowedClipFiles = allowed
+		d.clipMu.Unlock()
+		if len(list) > 0 {
+			return ClipboardSnapshot{Seq: seq, Files: list}, nil
+		}
+	}
+	txt, err := native.GetClipboardText()
+	if err != nil {
+		return ClipboardSnapshot{Seq: seq}, err
+	}
+	return ClipboardSnapshot{Seq: seq, Text: txt}, nil
+}
+
+// ReadClipboardFileChunk reads a base64 chunk of a file that the user explicitly
+// copied onto the local OS clipboard.
+func (d *Desktop) ReadClipboardFileChunk(path string, offset, length int64) (string, error) {
+	clean := filepath.Clean(path)
+	d.clipMu.Lock()
+	maxSize, ok := d.allowedClipFiles[clean]
+	d.clipMu.Unlock()
+	if !ok {
+		return "", errors.New("文件不在当前剪贴板授权列表中")
+	}
+	if offset < 0 || length <= 0 || length > (2<<20) || offset > maxSize {
+		return "", errors.New("文件分片范围无效")
+	}
+	f, err := os.Open(clean)
+	if err != nil {
+		return "", err
+	}
+	defer f.Close()
+	if offset > 0 {
+		if _, err := f.Seek(offset, io.SeekStart); err != nil {
+			return "", err
+		}
+	}
+	buf := make([]byte, length)
+	n, err := io.ReadFull(f, buf)
+	if err != nil && !errors.Is(err, io.EOF) && !errors.Is(err, io.ErrUnexpectedEOF) {
+		return "", err
+	}
+	return base64.StdEncoding.EncodeToString(buf[:n]), nil
+}
+
 // PadRelayLogout ends the PadRelay 1.x session and clears local state.
 func (d *Desktop) PadRelayLogout() error {
 	d.mu.Lock()
@@ -435,6 +654,10 @@ func (d *Desktop) PadRelayLogout() error {
 	if d.closed {
 		return errors.New("客户端已关闭")
 	}
+	d.clipMu.Lock()
+	d.allowedClipFiles = nil
+	d.clipMu.Unlock()
+	clearPersistedSession()
 	if d.padrelay == nil {
 		return nil
 	}
@@ -449,6 +672,7 @@ func main() {
 	if err != nil {
 		log.Fatal(err)
 	}
+	native.AllowElevatedFileDrop()
 	keepCaptureAwake()
 	d := &Desktop{}
 	err = wails.Run(&options.App{

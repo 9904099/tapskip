@@ -3,6 +3,9 @@ package main
 import (
 	"bytes"
 	"context"
+	"image"
+	"image/color"
+	"image/jpeg"
 	"os"
 	"path/filepath"
 	"testing"
@@ -113,5 +116,81 @@ func TestLegacyAccountFileAndFailedRegistration(t *testing.T) {
 	store.path = filepath.Join(path, "invalid", "accounts.json")
 	if err := store.Register("new-user", "fixture-password", "", "", true); err == nil || store.Has("new-user") {
 		t.Fatal("failed persistence must not leave a registered account")
+	}
+}
+
+func TestDeterministicDeviceSortAndJPEGDimensionMemo(t *testing.T) {
+	img := image.NewRGBA(image.Rect(0, 0, 1280, 800))
+	img.Set(0, 0, color.RGBA{R: 20, G: 40, B: 80, A: 255})
+	var buf bytes.Buffer
+	if err := jpeg.Encode(&buf, img, &jpeg.Options{Quality: 70}); err != nil {
+		t.Fatal(err)
+	}
+
+	cTab := &WSConn{ctlQ: make(chan []byte, 2)}
+	now := time.Now()
+	h := &Hub{
+		devices: map[string]*Device{
+			devKey("u", "PHONE-M1"): {
+				ID: "PHONE-M1", Owner: "u", Name: "Phone M1", Width: 1080, Height: 2248,
+				seen: now,
+			},
+			devKey("u", "TAB-PRO-11"): {
+				ID: "TAB-PRO-11", Owner: "u", Name: "Tablet 11", Width: 0, Height: 0,
+				conn: cTab, seen: now,
+			},
+			devKey("u", "pc-DESK-01"): {
+				ID: "pc-DESK-01", Owner: "u", Name: "Workstation 01", Width: 1920, Height: 1080,
+				seen: now,
+			},
+		},
+	}
+
+	// setSnap must populate missing Width/Height from JPEG header and persist memo.
+	tabKey := devKey("u", "TAB-PRO-11")
+	h.setSnap(tabKey, cTab, buf.Bytes())
+	if d := h.devices[tabKey]; d.Width != 1280 || d.Height != 800 {
+		t.Fatalf("expected JPEG dimensions 1280x800, got %dx%d", d.Width, d.Height)
+	}
+
+	// Repeated list() calls must return identical order: PC -> landscape tablet -> portrait phone.
+	for i := 0; i < 20; i++ {
+		got := h.list("u")
+		if len(got) != 3 ||
+			got[0]["id"] != "pc-DESK-01" ||
+			got[1]["id"] != "TAB-PRO-11" ||
+			got[2]["id"] != "PHONE-M1" {
+			t.Fatalf("iter %d: non-deterministic order: %+v", i, got)
+		}
+	}
+
+	// Transient disconnect must keep memo snapshot available.
+	h.mu.Lock()
+	h.saveMemoLocked(tabKey, h.devices[tabKey])
+	delete(h.devices, tabKey)
+	h.mu.Unlock()
+	if snap, _ := h.snapshotFresh(context.Background(), tabKey, 50*time.Millisecond); !bytes.Equal(snap, buf.Bytes()) {
+		t.Fatal("expected memo snapshot fallback during transient disconnect")
+	}
+
+	// Portrait 16:10 tablet (800x1280) must sort ahead of portrait 20:9 phone (574x1280) even if phone name is earlier alphabetically,
+	// and legacy chunked (!accessUnits) keyframe without full GOP must return cached d.snap instead of empty nil.
+	h.mu.Lock()
+	h.devices[tabKey] = &Device{
+		ID: "TAB-PRO-11", Owner: "u", Name: "Tablet 11", Width: 800, Height: 1280,
+		seen: now, snap: buf.Bytes(), snapAt: now.Add(-30 * time.Second),
+		accessUnits: false, keyframe: []byte{0, 0, 0, 1, 0x65, 0x88}, lastKey: now,
+	}
+	h.devices[devKey("u", "01-PHONE-NEW")] = &Device{
+		ID: "01-PHONE-NEW", Owner: "u", Name: "01 Phone New", Width: 574, Height: 1280,
+		seen: now,
+	}
+	h.mu.Unlock()
+	gotPort := h.list("u")
+	if len(gotPort) != 4 || gotPort[1]["id"] != "TAB-PRO-11" {
+		t.Fatalf("portrait 16:10 tablet should sort right after PC and ahead of phones: %+v", gotPort)
+	}
+	if snap, _ := h.snapshot(tabKey); !bytes.Equal(snap, buf.Bytes()) {
+		t.Fatal("snapshot() must fall back to cached JPEG when legacy root stream lacks a complete GOP")
 	}
 }

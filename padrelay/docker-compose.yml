@@ -1,0 +1,21 @@
+services:
+  padrelay:
+    build: ./server
+    image: padrelay:latest
+    container_name: padrelay
+    restart: unless-stopped
+    ports:
+      - "8095:8095"
+    volumes:
+      - ./data:/data
+      # 想用容器对外发 APK 升级包时，把本地目录挂到 web/download：
+      # - ./download:/app/web/download
+    environment:
+      # 公开部署建议设置邀请码，或把 allow_signup 设为 false 后手动建号
+      PADRELAY_INVITE_CODE: ${PADRELAY_INVITE_CODE:-}
+      PADRELAY_ADDR: ":8095"
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://127.0.0.1:8095/health"]
+      interval: 30s
+      timeout: 3s
+      retries: 3

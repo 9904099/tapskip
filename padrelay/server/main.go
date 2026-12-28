@@ -26,6 +26,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"image/jpeg"
 	"io"
 	"log"
 	"net"
@@ -384,6 +385,7 @@ type Device struct {
 	gop         []byte       // 从最近一个 IDR 起的 H.264 数据，供服务端解码快照
 	genSnap     []byte       // 服务端 ffmpeg 生成的 JPEG 缓存
 	genAt       time.Time
+	genFailKey  time.Time // 上次解码失败对应的 lastKey，避免残片帧反复拉起 ffmpeg
 
 	// 帧级统计：黑屏排查时用来区分「没帧」「只有 P 帧」「帧在但解不出来」
 	frames    uint64
@@ -401,9 +403,17 @@ type controlState struct {
 	awaitKey bool   // cached preview needs a fresh IDR before live deltas
 }
 
+type deviceMemo struct {
+	width  int
+	height int
+	snap   []byte
+	snapAt time.Time
+}
+
 type Hub struct {
 	mu       sync.Mutex
-	devices  map[string]*Device // key = owner + "\x00" + id
+	devices  map[string]*Device    // key = owner + "\x00" + id
+	memo     map[string]deviceMemo // 短暂重连期间保留已知分辨率与最近缩略图
 	controls map[*WSConn]*controlState
 	cfg      Config
 	accounts *AccountStore
@@ -413,6 +423,38 @@ type Hub struct {
 	appKey  string
 	appSHA  string
 	appSize int64
+}
+
+func (h *Hub) saveMemoLocked(key string, d *Device) {
+	if d == nil || key == "" {
+		return
+	}
+	if h.memo == nil {
+		h.memo = make(map[string]deviceMemo)
+	} else if _, exists := h.memo[key]; !exists && len(h.memo) >= 512 {
+		var oldestKey string
+		var oldestAt time.Time
+		for k, v := range h.memo {
+			if oldestKey == "" || v.snapAt.Before(oldestAt) {
+				oldestKey, oldestAt = k, v.snapAt
+			}
+		}
+		if oldestKey != "" {
+			delete(h.memo, oldestKey)
+		}
+	}
+	m := h.memo[key]
+	if d.Width > 0 && d.Height > 0 {
+		m.width = d.Width
+		m.height = d.Height
+	}
+	if len(d.snap) > 0 {
+		m.snap = d.snap
+		m.snapAt = d.snapAt
+	}
+	if m.width > 0 || len(m.snap) > 0 {
+		h.memo[key] = m
+	}
 }
 
 // devKey 让不同账号可以使用相同的设备 ID 而互不干扰。
@@ -572,6 +614,42 @@ func (d *Device) summary(age time.Duration) map[string]any {
 	}
 }
 
+func deviceSortRank(item map[string]any) int {
+	id, _ := item["id"].(string)
+	if strings.HasPrefix(id, "pc-") {
+		return 0
+	}
+	w, _ := item["width"].(int)
+	h, _ := item["height"].(int)
+	if w > h && h > 0 {
+		return 1
+	}
+	if w > 0 && h > 0 {
+		longSide, shortSide := max(w, h), min(w, h)
+		if float64(longSide)/float64(shortSide) <= 1.72 {
+			return 2 // 竖屏平板（4:3 / 3:2 / 16:10）排在手机前
+		}
+	}
+	return 3
+}
+
+func sortDeviceSummaries(items []map[string]any) {
+	slices.SortFunc(items, func(a, b map[string]any) int {
+		ra, rb := deviceSortRank(a), deviceSortRank(b)
+		if ra != rb {
+			return ra - rb
+		}
+		na, _ := a["name"].(string)
+		nb, _ := b["name"].(string)
+		if c := strings.Compare(strings.ToLower(na), strings.ToLower(nb)); c != 0 {
+			return c
+		}
+		ia, _ := a["id"].(string)
+		ib, _ := b["id"].(string)
+		return strings.Compare(ia, ib)
+	})
+}
+
 func (h *Hub) list(owner string) []map[string]any {
 	h.mu.Lock()
 	defer h.mu.Unlock()
@@ -584,6 +662,7 @@ func (h *Hub) list(owner string) []map[string]any {
 		item["lan"] = d.LAN
 		out = append(out, item)
 	}
+	sortDeviceSummaries(out)
 	return out
 }
 
@@ -606,6 +685,10 @@ func (h *Hub) broadcastDevices() {
 		targets = append(targets, target{c, st.owner})
 	}
 	h.mu.Unlock()
+	sortDeviceSummaries(all)
+	for _, list := range byOwner {
+		sortDeviceSummaries(list)
+	}
 	for _, t := range targets {
 		l := all
 		if t.own != "*" {
@@ -712,16 +795,29 @@ func (h *Hub) touch(key string) {
 }
 
 func (h *Hub) setSnap(key string, conn *WSConn, b []byte) {
+	var jpgW, jpgH int
+	if cfg, err := jpeg.DecodeConfig(bytes.NewReader(b)); err == nil && cfg.Width > 0 && cfg.Height > 0 {
+		jpgW, jpgH = cfg.Width, cfg.Height
+	}
+	needBroadcast := false
 	h.mu.Lock()
 	if d := h.devices[key]; d != nil && d.conn == conn {
 		d.snap = bytes.Clone(b)
 		d.snapAt = time.Now()
+		if jpgW > 0 && jpgH > 0 && (d.Width <= 0 || d.Height <= 0) {
+			d.Width, d.Height = jpgW, jpgH
+			needBroadcast = true
+		}
+		h.saveMemoLocked(key, d)
 		if d.snapReady != nil {
 			close(d.snapReady)
 			d.snapReady = nil
 		}
 	}
 	h.mu.Unlock()
+	if needBroadcast {
+		go h.broadcastDevices()
+	}
 }
 
 // findDevice 按账号 + 设备 ID 找内部 key；管理员可用任意账号的 ID。
@@ -745,7 +841,7 @@ func (h *Hub) findDevice(owner, id string) (string, *Device) {
 
 func (d *Device) resetVideo() {
 	d.sps, d.pps, d.params, d.keyframe, d.gop, d.genSnap = nil, nil, nil, nil, nil, nil
-	d.lastKey = time.Time{}
+	d.lastKey, d.genFailKey = time.Time{}, time.Time{}
 	d.videoInput = annexBStream{}
 }
 
@@ -925,6 +1021,11 @@ func (h *Hub) snapshot(id string) ([]byte, time.Time) {
 	h.mu.Lock()
 	d := h.devices[id]
 	if d == nil {
+		if m, ok := h.memo[id]; ok && len(m.snap) > 0 {
+			b, at := bytes.Clone(m.snap), m.snapAt
+			h.mu.Unlock()
+			return b, at
+		}
 		h.mu.Unlock()
 		return nil, time.Time{}
 	}
@@ -940,15 +1041,32 @@ func (h *Hub) snapshot(id string) ([]byte, time.Time) {
 		h.mu.Unlock()
 		return append([]byte(nil), b...), at
 	}
-	gop := append([]byte(nil), d.gop...)
+	src := d.gop
+	if len(src) == 0 && d.accessUnits {
+		// 仅完整 AU 模式下 keyframe 才是可独立解码的整帧；root 16KiB 分块流只保留首片，不可直接喂 ffmpeg
+		src = d.keyframe
+	}
+	keyAt := d.lastKey
+	if len(src) > 0 && !keyAt.IsZero() && keyAt.Equal(d.genFailKey) {
+		src = nil
+	}
+	gop := append([]byte(nil), src...)
+	fallbackSnap, fallbackAt := bytes.Clone(d.snap), d.snapAt
 	h.mu.Unlock()
 
 	if len(gop) == 0 {
-		return nil, time.Time{}
+		return fallbackSnap, fallbackAt
 	}
 	jpg := decodeJPEG(gop)
 	if len(jpg) == 0 {
-		return nil, time.Time{}
+		if !keyAt.IsZero() {
+			h.mu.Lock()
+			if cur := h.devices[id]; cur != nil && cur.lastKey.Equal(keyAt) {
+				cur.genFailKey = keyAt
+			}
+			h.mu.Unlock()
+		}
+		return fallbackSnap, fallbackAt
 	}
 	now := time.Now()
 	h.mu.Lock()
@@ -974,6 +1092,11 @@ func (h *Hub) snapshotFresh(ctx context.Context, key string, wait time.Duration)
 	h.mu.Lock()
 	d := h.devices[key]
 	if d == nil {
+		if m, ok := h.memo[key]; ok && len(m.snap) > 0 {
+			b, at := bytes.Clone(m.snap), m.snapAt
+			h.mu.Unlock()
+			return b, at
+		}
 		h.mu.Unlock()
 		return nil, time.Time{}
 	}
@@ -1109,15 +1232,26 @@ func (h *Hub) handleDevice(w http.ResponseWriter, r *http.Request) {
 				rooted, _ := m["rooted"].(bool)
 				key = devKey(owner, id)
 				h.mu.Lock()
-				if old := h.devices[key]; old != nil && old.conn != c {
-					old.conn.Close()
+				if old := h.devices[key]; old != nil {
+					h.saveMemoLocked(key, old)
+					if old.conn != c {
+						old.conn.Close()
+					}
 				}
-				h.devices[key] = &Device{
+				memo := h.memo[key]
+				regW, regH := int(wd), int(ht)
+				if regW <= 0 || regH <= 0 {
+					regW, regH = memo.width, memo.height
+				}
+				dev := &Device{
 					ID: id, Owner: owner, Name: name, Caps: caps,
-					Width: int(wd), Height: int(ht), Rooted: rooted,
+					Width: regW, Height: regH, Rooted: rooted,
 					conn: c, seen: time.Now(),
+					snap: memo.snap, snapAt: memo.snapAt,
 					accessUnits: !rooted && slices.Contains(caps, "h264-au"),
 				}
+				h.devices[key] = dev
+				h.saveMemoLocked(key, dev)
 				h.mu.Unlock()
 				registered = true
 				_ = c.SendJSON(map[string]any{"t": "registered", "id": id, "owner": owner})
@@ -1172,15 +1306,25 @@ func (h *Hub) handleDevice(w http.ResponseWriter, r *http.Request) {
 				if registered {
 					wd, _ := m["width"].(float64)
 					ht, _ := m["height"].(float64)
+					metaChanged := false
 					h.mu.Lock()
 					if d := h.devices[key]; d != nil && d.conn == c {
-						if int(wd) > 0 && int(ht) > 0 && (int(wd) != d.Width || int(ht) != d.Height) {
+						nw, nh := int(wd), int(ht)
+						if nw > 0 && nh > 0 && (nw != d.Width || nh != d.Height) {
 							d.resetVideo()
 							h.resetViewers(key)
+							if d.Width <= 0 || d.Height <= 0 || (d.Width > d.Height) != (nw > nh) {
+								metaChanged = true
+							}
+							d.Width, d.Height = nw, nh
 						}
-						d.Width, d.Height, d.seen = int(wd), int(ht), time.Now()
+						d.seen = time.Now()
+						h.saveMemoLocked(key, d)
 					}
 					h.mu.Unlock()
+					if metaChanged {
+						go h.broadcastDevices()
+					}
 				}
 			case "snapshot":
 				if registered {
@@ -1200,6 +1344,11 @@ func (h *Hub) handleDevice(w http.ResponseWriter, r *http.Request) {
 				}
 			case "clip":
 				// 设备回传的剪贴板内容
+				if registered {
+					h.fanoutEvent(key, m)
+				}
+			case "file":
+				// 设备回传的文件分片流控确认 (ack) 与落盘目标回执 (saved / error)
 				if registered {
 					h.fanoutEvent(key, m)
 				}
@@ -1225,6 +1374,7 @@ func (h *Hub) handleDevice(w http.ResponseWriter, r *http.Request) {
 	if registered {
 		h.mu.Lock()
 		if d := h.devices[key]; d != nil && d.conn == c {
+			h.saveMemoLocked(key, d)
 			delete(h.devices, key)
 		}
 		h.mu.Unlock()
@@ -1550,7 +1700,16 @@ func (h *Hub) routes() http.Handler {
 			http.Error(w, "unauthorized", http.StatusUnauthorized)
 			return
 		}
-		key, _ := h.findDevice(owner, r.URL.Query().Get("id"))
+		id := r.URL.Query().Get("id")
+		key, _ := h.findDevice(owner, id)
+		if key == "" && owner != "*" && id != "" {
+			cand := devKey(owner, id)
+			h.mu.Lock()
+			if _, ok := h.memo[cand]; ok {
+				key = cand
+			}
+			h.mu.Unlock()
+		}
 		if key == "" {
 			http.Error(w, "no such device", http.StatusNotFound)
 			return
